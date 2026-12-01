@@ -80,6 +80,8 @@ import bisect
 import json
 from collections import defaultdict
 
+from fit_stats import Blocks, best_lag, bootstrap, cross_validate, inflation, nnls
+
 # The decoder's marker samples and Python API come from its install; see
 # decoder_paths.py for how they are found.
 from decoder_paths import add_decoder_paths
@@ -210,14 +212,17 @@ def load_spm_streams(path: str, names: list[str]):
     return {name: (samples[name], streams[name]) for name in names}
 
 
-def print_table(sites, executions_per_site, x, model, unit):
-    """One row per site: traced executions, model value (if any), fitted value."""
+def print_table(sites, executions_per_site, x, model, unit, intervals=None):
+    """One row per site: traced executions, model value (if any), fitted value,
+    and the bootstrap 95% interval when --stats is on."""
     name_width = max(len("site"), *(len(site) for site in sites))
-    print(f"{'site':{name_width}s} {'execs':>8s} {'model/exec':>11s} {unit:>14s}")
-    for site, value in zip(sites, x):
+    extra = f" {'95% interval':>21s}" if intervals else ""
+    print(f"{'site':{name_width}s} {'execs':>8s} {'model/exec':>11s} {unit:>14s}{extra}")
+    for i, (site, value) in enumerate(zip(sites, x)):
         count = executions_per_site[site]
         reference = f"{model[site] / count:11.3f}" if site in model else f"{'-':>11s}"
-        print(f"{site:{name_width}s} {count:8d} {reference} {value:14.3f}")
+        ci = f" [{intervals[i][0]:9.3f}, {intervals[i][1]:9.3f}]" if intervals else ""
+        print(f"{site:{name_width}s} {count:8d} {reference} {value:14.3f}{ci}")
 
 
 def group_collinear(rows: list[list[float]], threshold: float) -> list[list[int]]:
@@ -303,6 +308,44 @@ def main() -> int:
     )
     parser.add_argument("--banks", type=int, default=64, help="LDS banks in the bank model.")
     parser.add_argument("--bank-bytes", type=int, default=4, help="Bytes per bank word.")
+    parser.add_argument(
+        "--stats",
+        action="store_true",
+        help="Add a 95%% interval per line (block bootstrap over windows) and a "
+        "cross-validated unexplained share (fit on part of the run, predict the rest).",
+    )
+    parser.add_argument("--resamples", type=int, default=200, help="Bootstrap resamples (--stats).")
+    parser.add_argument(
+        "--block-windows",
+        type=int,
+        default=16,
+        help="Contiguous windows per bootstrap/cross-validation block (--stats); windows "
+        "close in time are correlated.",
+    )
+    parser.add_argument("--folds", type=int, default=5, help="Cross-validation folds (--stats).")
+    parser.add_argument(
+        "--max-inflation",
+        type=float,
+        default=50.0,
+        help="Flag lines whose variance inflation factor exceeds this (--stats).",
+    )
+    parser.add_argument(
+        "--nonneg",
+        action="store_true",
+        help="Constrain events per execution to be >= 0 (non-negative least squares).",
+    )
+    parser.add_argument(
+        "--lag",
+        default="0",
+        help="Shift each counter series by this many windows against the markers "
+        "(positive: events counted after the instruction), or 'auto' to pick the "
+        "shift with the lowest residual per counter.",
+    )
+    parser.add_argument("--max-lag", type=int, default=32, help="Search range for --lag auto.")
+    parser.add_argument(
+        "--results-json",
+        help="Also write the fitted values (and intervals, held-out share, lag) to this file.",
+    )
     parser.add_argument(
         "--loads-only",
         action="store_true",
@@ -538,14 +581,69 @@ def main() -> int:
                 f"(cosine >= {args.group_threshold})"
             )
 
+    results = {}
     for name in counters:
-        y = [Y[name][k] for k in used]
-        x = solve_least_squares(rows, y)
+        lag = (
+            best_lag(rows, Y[name], used, args.max_lag, args.nonneg)
+            if args.lag == "auto"
+            else int(args.lag)
+        )
+        y = [Y[name][k + lag] if 0 <= k + lag < windows else 0.0 for k in used]
+        if args.nonneg:
+            g, h, _ = Blocks(rows, y, len(rows)).total([0])
+            x = nnls(g, h, len(columns))
+            if x is None:
+                raise SystemExit("Non-negative fit failed: A is rank deficient.")
+        else:
+            x = solve_least_squares(rows, y)
+        residual = relative_residual(rows, y, x)
+        lag_note = f", counter shifted {lag:+d} windows" if lag else ""
         print(
             f"\n{name}: {sum(Y[name]):.0f} total, fit leaves "
-            f"{100 * relative_residual(rows, y, x):.1f}% unexplained"
+            f"{100 * residual:.1f}% unexplained{lag_note}"
         )
-        print_table(columns, counts, x, references, "fit/exec")
+        intervals = held_out = vif = None
+        if args.stats:
+            blocks = Blocks(rows, y, args.block_windows)
+            intervals = bootstrap(blocks, args.resamples, args.nonneg)
+            held_out = cross_validate(blocks, args.folds, args.nonneg)
+            vif = inflation(blocks)
+            weak = [columns[i] for i, v in enumerate(vif or []) if v > args.max_inflation]
+            if vif is None or weak:
+                print(
+                    "WARNING: not identifiable (close to a combination of other lines, "
+                    f"variance inflation > {args.max_inflation:g}): "
+                    + (", ".join(weak) if vif is not None else "all (A^T A singular)")
+                )
+            print(
+                f"cross-validated ({args.folds} contiguous folds): predicting held-out windows "
+                "leaves "
+                + (f"{100 * held_out:.1f}% unexplained" if held_out is not None else "n/a")
+                + (
+                    f"; 95% intervals from {args.resamples} block-bootstrap resamples "
+                    f"({args.block_windows} windows per block)"
+                    if intervals
+                    else "; bootstrap failed (too few blocks or rank deficient)"
+                )
+            )
+        print_table(columns, counts, x, references, "fit/exec", intervals)
+        results[name] = {
+            "unexplained": residual,
+            "held_out_unexplained": held_out,
+            "lag_windows": lag,
+            "sites": {
+                site: {
+                    "execs": counts[site],
+                    "fit": x[i],
+                    "interval": list(intervals[i]) if intervals else None,
+                    "inflation": vif[i] if args.stats and vif else None,
+                }
+                for i, site in enumerate(columns)
+            },
+        }
+    if args.results_json:
+        with open(args.results_json, "w") as f:
+            json.dump(results, f, indent=1)
     return 0
 
 

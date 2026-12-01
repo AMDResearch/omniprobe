@@ -942,6 +942,15 @@ def add_sqtt_group(parser):
         help="\tSPM samples merged into one fit window (more = less noise). Default: 2.",
     )
     group.add_argument(
+        "--spm-stats",
+        action="store_true",
+        dest="spm_stats",
+        default=False,
+        help="\tFit with statistics: 95%% interval per line (block bootstrap), cross-validated\n"
+             "\tunexplained share, non-negative values, automatic counter lag, and a warning\n"
+             "\tfor lines the data cannot separate.",
+    )
+    group.add_argument(
         "--att-shader-engine-mask",
         type=str,
         metavar="",
@@ -1141,6 +1150,8 @@ def run_sqtt(parms):
     fit = [sys.executable, os.path.join(root_dir, "sqtt", "counter_fit.py"), *traces, *code_objects,
            "--spm-json", spm_json, "--samples-per-window", str(parms.samples_per_window),
            "--sites", parms.sqtt_site_kinds]
+    if parms.spm_stats:
+        fit += ["--stats", "--nonneg", "--lag", "auto"]
     for counter in parms.spm:
         fit += ["--counter", counter]
     result = subprocess.run(fit, capture_output=True, text=True)

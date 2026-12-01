@@ -4,7 +4,8 @@
 #
 # Usage: tests/sqtt/run_sqtt_tests.sh
 #
-# 1. test_counter_fit.py: the fit, grouping and SPM timelines (no GPU).
+# 1. test_counter_fit.py, test_fit_stats.py: the fit, grouping, SPM timelines
+#    and the fit statistics (no GPU).
 # 2. With a GPU: rewrite the lds_conflict kernel (LDS sites) and the
 #    cache_miss kernel (--sites memory) with each marker mode (in place,
 #    relayout, per block) and check the output is bit-for-bit the original's
@@ -40,6 +41,7 @@ check() {  # check <name> <command...>
 }
 
 check "counter_fit unit tests" python3 "$HERE/test_counter_fit.py"
+check "fit statistics unit tests" python3 "$HERE/test_fit_stats.py"
 
 ARCH=$("$ROCM/bin/rocminfo" 2>/dev/null | grep -o -m1 "gfx[0-9a-f]*")
 if [ -z "$ARCH" ] || [ ! -x "$ROCM/bin/hipcc" ]; then

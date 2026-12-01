@@ -58,6 +58,7 @@ omniprobe --spm SQC_LDS_BANK_CONFLICT SQ_INSTS_LDS -- ./app   # gfx12
 | `--spm COUNTER ...` | Counters to capture and attribute. Check `rocprofv3 -L` for the names your GPU supports with SPM. |
 | `--spm-interval N` | SPM sample interval in shader clock cycles (default 1024). |
 | `--samples-per-window N` | SPM samples merged into one fit window (default 2). |
+| `--spm-stats` | Fit with statistics (see below): intervals, cross-validation, non-negative values, automatic counter lag. |
 | `--att-shader-engine-mask M` | Shader engines to trace (default all). SPM counts the whole GPU, so trace all of it. |
 | `--sqtt-output DIR` | Where the capture and `fit.txt` go (default `omniprobe_sqtt_<timestamp>`). |
 | `--rocprofv3 PATH` | rocprofv3 to use. |
@@ -115,6 +116,58 @@ counter the fit leaves unexplained. Lines in the same loop body always run
 together and are reported as one group. A counter that counts the marked
 instructions themselves (e.g. `SQ_INSTS_LDS` for LDS lines) is a useful sanity
 check: it should come out close to 1 per execution.
+
+## Statistics: how far to trust a line's value
+
+Many waves run many lines in every SPM window; the fit never decides which
+wave caused an event, it finds the average per execution of each line from how
+the mix changes between windows. `--spm-stats` (or `counter_fit.py --stats
+--nonneg --lag auto`) adds:
+
+- **95% interval per line** from a block bootstrap: contiguous blocks of
+  windows (`--block-windows`, default 16) are resampled and the fit repeated,
+  since neighbouring windows are correlated.
+- **Cross-validation**: the fit is made on all but one contiguous part of the
+  run and predicts the counter in the held-out part (`--folds`, default 5).
+  The held-out unexplained share says whether the per-line values predict
+  counter activity they were not fitted to.
+- **Non-negative fit** (`--nonneg`): event counts cannot be negative.
+- **Counter lag** (`--lag auto`): the counter series is shifted by whole
+  windows against the markers and the shift with the lowest residual is kept.
+- **Identifiability warning**: a line whose execution counts are close to a
+  combination of other lines (variance inflation above `--max-inflation`,
+  default 50) cannot be told apart from them, e.g. dispatcher code that runs
+  once per task body of a mega kernel. Its value and those of the lines it
+  combines are unreliable.
+- `--results-json FILE` writes the values, intervals, held-out share and lag.
+
+`tests/sqtt/mega_tasks.hip` checks this against known answers: a mega kernel
+whose blocks run 12 task code paths in a host-chosen schedule (7 LDS strides,
+4 global load patterns touching 2-64 fresh cache lines per wave instruction,
+one L2-resident load; 8 loads per task body), so every SPM window holds
+thousands of waves running all tasks. `tests/sqtt/mega_check.py truth` runs
+each task alone under `rocprofv3 --pmc` for the truth; `mega_check.py compare`
+checks a fit against it. MI300X, markers added at load time
+(`--sqtt-sites --sites all --per-block`), `--samples-per-window 16 --stats
+--nonneg --lag auto`, per task body:
+
+| Task | Truth | Fit [95% interval] |
+|---|---|---|
+| LDS stride 32: conflict cycles | 496 | 432 [257, 533] |
+| LDS stride 16 | 240 | 185 [121, 345] |
+| LDS stride 8 | 112 | 113 [0, 163] |
+| LDS strides 2, 4 | 16, 48 | 0 (not resolved) |
+| 64 fresh lines: L2 misses (`TCC_MISS`) | 495 | 479 [408, 557] |
+| 32 fresh lines | 240 | 251 [163, 290] |
+| 2, 8 fresh lines | 8, 25 | 0 (not resolved) |
+
+Mean error is 4% (conflicts) and 2% (L2 misses) of the largest value, the
+truth is inside the interval for 11 of 12 tasks for both counters, and
+predicting held-out windows leaves 30% and 18% unexplained. Lines that cost
+less than about a tenth of the largest one are not resolved in a 3 ms run.
+Without the statistics options (plain fit, small windows) the same data gives
+values with the wrong sign. The identifiability warning flagged the LDS tasks
+whose intervals are wide.
 
 ## Test kernel
 
