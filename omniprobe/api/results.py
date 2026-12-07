@@ -34,7 +34,7 @@ class LauncherError:
     """A configuration error the launcher found before starting the application.
 
     ``kind`` is one of ``no_rocm``, ``python_handler``, ``dispatch_spec``,
-    ``analyzer``, ``config``; new kinds may be added.
+    ``usage``, ``analyzer``, ``config``; new kinds may be added.
     """
     kind: str
     message: str
@@ -67,12 +67,20 @@ class RunStatus:
 
     @classmethod
     def from_records(cls, records: list[dict]) -> "RunStatus":
+        """Summarize records. A record with a wrong-typed field is skipped; this never raises."""
+        try:
+            return cls._summarize(records)
+        except Exception:
+            return cls()
+
+    @classmethod
+    def _summarize(cls, records: list[dict]) -> "RunStatus":
         status = cls(records=list(records))
         loaded, ended, early = set(), set(), {}
         for r in records:
-            if r.get("v") != STATUS_VERSION:
+            if not _valid(r):
                 continue
-            event, pid = r.get("event"), r.get("pid")
+            event, pid = r["event"], r["pid"]
             if event == "launcher":
                 status.channel = True
             elif event == "launcher_error":
@@ -84,7 +92,7 @@ class RunStatus:
             elif event == "kerneldb_failed":
                 status.kerneldb_failures.append(KernelDBFailure(
                     r.get("code_object", ""), r.get("error", ""), r.get("objdump", ""),
-                    bool(r.get("objdump_exists", False))))
+                    r.get("objdump_exists", False)))
             elif event == "kernel_uninstrumented":
                 early.setdefault(pid, []).append(r.get("kernel", ""))
             elif event == "interceptor_end":
@@ -105,21 +113,71 @@ class RunStatus:
 
     @classmethod
     def from_file(cls, path) -> "RunStatus":
-        """Read a status file; a missing file gives the all-unknown status."""
+        """Read a status file; a missing or unreadable file gives the all-unknown status.
+
+        Lines that are not JSON objects (e.g. a writer that died mid-record) are
+        skipped; bytes that are not UTF-8 become U+FFFD. This never raises.
+        """
         try:
-            with open(path) as f:
+            with open(path, encoding="utf-8", errors="replace") as f:
                 lines = f.read().splitlines()
-        except OSError:
+        except Exception:
             return cls()
         records = []
         for line in lines:
             try:
                 record = json.loads(line)
             except ValueError:
-                continue   # a writer that died mid-record; the others still count
+                continue
             if isinstance(record, dict):
                 records.append(record)
         return cls.from_records(records)
+
+
+# The fields of each v1 record type and their types; _COUNTS is {str: int}.
+_COUNTS = "counts"
+_FIELDS = {
+    "launcher": {},
+    "launcher_error": {"kind": str, "message": str},
+    "interceptor_loaded": {},
+    "handler_error": {"message": str},
+    "kerneldb_failed": {"code_object": str, "error": str, "objdump": str, "objdump_exists": bool},
+    "kernel_uninstrumented": {"kernel": str},
+    "interceptor_end": {"uninstrumented": _COUNTS, "kernel_filter": (str, type(None)),
+                        "kernel_filter_matched": int, "kernel_filter_excluded": _COUNTS,
+                        "kerneldb_failures": int, "dispatch_spec_error": (str, type(None))},
+}
+
+
+def _is_int(x) -> bool:
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
+def _valid(r) -> bool:
+    """A v1 record of a known type whose known fields have their documented types.
+
+    Unknown versions, unknown record types and unknown fields are skipped or
+    ignored (docs/run-status.md, Versioning); a missing known field takes its default.
+    """
+    if not isinstance(r, dict) or r.get("v") != STATUS_VERSION or not _is_int(r.get("pid")):
+        return False
+    fields = _FIELDS.get(r.get("event"))
+    if fields is None:
+        return False
+    for name, kind in fields.items():
+        if name not in r:
+            continue
+        value = r[name]
+        if kind is _COUNTS:
+            if not (isinstance(value, dict)
+                    and all(isinstance(k, str) and _is_int(n) for k, n in value.items())):
+                return False
+        elif kind is int:
+            if not _is_int(value):
+                return False
+        elif not isinstance(value, kind):
+            return False
+    return True
 
 
 def _add_counts(total: dict[str, int], counts: dict[str, int]) -> None:

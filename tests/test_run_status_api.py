@@ -203,5 +203,83 @@ class TestRunStatus(unittest.TestCase):
         self.assertFalse(RunStatus.from_file("/nonexistent/omniprobe.status").channel)
 
 
+class TestRunStatusRobustness(unittest.TestCase):
+    """A corrupt status file degrades, it never raises (review of 2026-12-07)."""
+
+    def write(self, data: bytes) -> str:
+        import tempfile
+        f = tempfile.NamedTemporaryFile(suffix=".status", delete=False)
+        f.write(data)
+        f.close()
+        self.addCleanup(Path(f.name).unlink)
+        return f.name
+
+    def lines(self, *records) -> bytes:
+        return b"".join(json.dumps(r).encode() + b"\n" for r in records)
+
+    def test_non_utf8_byte_in_a_record(self):
+        bad = b'{"v": 1, "event": "kerneldb_failed", "pid": 200, "code_object": "/tmp/f\xff", ' \
+              b'"error": "e", "objdump": "/x/llvm-objdump", "objdump_exists": false}\n'
+        s = RunStatus.from_file(self.write(self.lines(LAUNCHER, LOADED) + bad + self.lines(end())))
+        self.assertTrue(s.interceptor_finished)
+        self.assertEqual(s.kerneldb_failures[0].code_object, "/tmp/f\ufffd")
+
+    def test_non_utf8_with_failed_run_still_raises_run_error(self):
+        @patch("shutil.which", return_value="/usr/bin/omniprobe")
+        def make(_):
+            return api.Omniprobe()
+        op = make()
+
+        def run(args, **kwargs):
+            Path(kwargs["env"]["OMNIPROBE_STATUS_FILE"]).write_bytes(
+                self.lines(LAUNCHER) + b'{"v": 1, "event": "launcher_error", "pid": 100, '
+                b'"kind": "config", "message": "bad \xfe"}\n')
+            return MagicMock(returncode=1, stdout="", stderr="omniprobe: ERROR: bad")
+        with patch("subprocess.run", side_effect=run):
+            with self.assertRaises(OmniprobeRunError) as ctx:
+                op.analyze_memory("./app")
+        self.assertEqual(ctx.exception.status.launcher_errors[0].message, "bad \ufffd")
+
+    def test_malformed_json_line_is_skipped(self):
+        s = RunStatus.from_file(self.write(self.lines(LAUNCHER, LOADED) + b"{not json\n" + self.lines(end())))
+        self.assertTrue(s.interceptor_finished)
+
+    def test_partial_last_line(self):
+        data = self.lines(LAUNCHER, LOADED) + b'{"v": 1, "event": "interceptor_end", "pid": 2'
+        s = RunStatus.from_file(self.write(data))
+        self.assertTrue(s.interceptor_loaded)
+        self.assertFalse(s.interceptor_finished)
+
+    def test_wrong_typed_fields_skip_the_record(self):
+        records = [LAUNCHER, LOADED,
+                   end(uninstrumented=None),
+                   end(kernel_filter_matched="x"),
+                   end(kernel_filter_excluded={"k": "many"}),
+                   rec("interceptor_loaded", pid=[1]),
+                   rec("kerneldb_failed", code_object=3, error="e", objdump="o", objdump_exists=False),
+                   rec("launcher_error", pid=100, kind=None, message="m"),
+                   rec("kernel_uninstrumented", kernel={"a": 1}),
+                   rec("handler_error", message=7),
+                   end(uninstrumented={"good": 2})]
+        s = RunStatus.from_records(records)
+        self.assertEqual(s.uninstrumented_kernels, {"good": 2})
+        self.assertEqual(s.kernel_filter_matched, 0)
+        self.assertEqual((s.kerneldb_failures, s.launcher_errors, s.handler_errors), ([], [], []))
+        self.assertTrue(s.interceptor_finished)
+        self.assertEqual(len(s.records), len(records))
+
+    def test_records_that_are_not_objects(self):
+        s = RunStatus.from_file(self.write(self.lines(LAUNCHER, [1, 2], "x", None, LOADED, end())))
+        self.assertTrue(s.interceptor_finished)
+
+    def test_unknown_version_only(self):
+        s = RunStatus.from_file(self.write(self.lines({"v": 7, "event": "launcher", "pid": 1})))
+        self.assertFalse(s.channel)
+
+    def test_from_records_never_raises(self):
+        self.assertIsInstance(RunStatus.from_records(None), RunStatus)
+        self.assertIsInstance(RunStatus.from_records([object()]), RunStatus)
+
+
 if __name__ == "__main__":
     unittest.main()

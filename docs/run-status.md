@@ -27,9 +27,30 @@ JSON lines: one JSON object per line. Every record has
 The launcher (`omniprobe`) truncates the file and writes the first record, so one run
 gives one file. Every process that loads the interceptor (the application, and any
 child process it starts with the same environment) appends its own records. Each record
-is a single `write(2)` to a file opened with `O_APPEND`, so records from several
-processes and threads never interleave. Records of one process are in the order they
-happened; records of different processes may interleave in any order.
+is a single `write(2)` to a file opened with `O_APPEND`; on a local file system that
+keeps records from several processes and threads whole and unmixed. That guarantee does
+not extend to network file systems written from several nodes (NFS clients do not
+append atomically): for a multi-node run, give each node's processes a node-local path
+(e.g. under `/tmp`). Records of one process are in the order they happened; records of
+different processes may interleave in any order. A record cut short (a full disk, a
+killed writer) still ends its line, and readers skip it.
+
+Strings are UTF-8. Paths and messages are passed through as bytes; a byte that is not
+part of well-formed UTF-8 is written as U+FFFD.
+
+**Use a new path for every run**, and do not share one between concurrent runs:
+
+- The launcher truncates the file, so a second run, or an `omniprobe` started from inside
+  the application (a nested run), erases the first one's records.
+- With `OMNIPROBE_STATUS_FILE` exported but the application started *without* the
+  launcher, nothing truncates the file: the interceptor appends to whatever earlier runs
+  left there, and since there is no `launcher` record, readers report `channel` False.
+- A child that the application `fork`s without `exec` inherits the interceptor's state
+  and can write its own `interceptor_end` with counts that repeat the parent's (rare:
+  HIP programs seldom fork after initializing the GPU).
+
+If the file cannot be opened, the run is otherwise unchanged; the launcher prints one
+`omniprobe: WARNING: cannot write OMNIPROBE_STATUS_FILE ...` on stderr.
 
 ## Record types
 
@@ -50,11 +71,13 @@ happened; records of different processes may interleave in any order.
 | `no_rocm` | An instrumented run, and no ROCm with `llvm/bin/llvm-objdump` was found |
 | `python_handler` | `-a PythonHandler` with `OMNIPROBE_PYTHON_HANDLER` unset, or naming a `.py` file that does not exist |
 | `dispatch_spec` | A malformed `-d` (exit status 2) |
+| `usage` | Any other command-line error argparse rejects (exit status 2) |
 | `analyzer` | An unknown analyzer name, or a handler plugin that does not exist |
-| `config` | Another launcher configuration error (Triton/HIP configuration, instrumentation scope) |
+| `config` | Another launcher configuration error (analyzer configuration files, Triton/HIP configuration, instrumentation scope) |
 
-`message` is the text printed after `omniprobe: ERROR:` (for `dispatch_spec`, the
-argparse error text). A `PythonHandler` module that exists but cannot be used is found
+`message` is the text printed after `omniprobe: ERROR:`. For `dispatch_spec` it is the
+validator's message, `invalid dispatch spec '<spec>': <reason>`; for `usage`, argparse's
+message (printed after `omniprobe: error:`). A `PythonHandler` module that exists but cannot be used is found
 by the interceptor and reported as `handler_error`.
 
 `kerneldb_failed`: `code_object` is the file kernelDB read, `error` its error message,
@@ -87,9 +110,12 @@ but without source attribution.
 - **No file, or no `launcher` record**: the Omniprobe that ran does not write status
   records. Everything is *unknown*, not OK; fall back to whatever you did before.
 - **`launcher` but no `interceptor_loaded`**: the interceptor never loaded, so no
-  dispatch was observed. Either the launcher stopped first (a `launcher_error`, or a
-  non-zero exit status), or the application did not use the GPU through HSA, or its
-  environment lost `LD_PRELOAD`.
+  dispatch was observed. If there is a `launcher_error`, the launcher stopped before
+  starting the application. If there is none, the application was started but did not
+  load the interceptor: it did not use the GPU through HSA, or its environment lost
+  `LD_PRELOAD`. `launcher_error` covers every configuration and usage error the launcher
+  reports; an exit it does not cover (e.g. the launcher itself killed or crashing) leaves
+  no `launcher_error` and a non-zero exit status.
 - **`interceptor_loaded` without an `interceptor_end` from the same `pid`**: that process
   ended without the interceptor's exit summary (killed, crashed, or `_exit`). Its
   `kernel_uninstrumented` records still name the kernels it ran uninstrumented.

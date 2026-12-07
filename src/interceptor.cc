@@ -356,8 +356,8 @@ hsaInterceptor::~hsaInterceptor() {
         if (!dispatcher_.valid())
             summary << "omniprobe: ERROR: " << dispatcher_.error()
                     << " (LOGDUR_DISPATCHES); no dispatch was instrumented\n";
-        if (kerneldb_failures_)
-            summary << "omniprobe: ERROR: kernelDB failed on " << kerneldb_failures_
+        if (!kerneldb_failed_files_.empty())
+            summary << "omniprobe: ERROR: kernelDB failed on " << kerneldb_failed_files_.size()
                     << " code object(s); their kernels have no source attribution (see the first ERROR above)\n";
         // One write(2): std::cerr can reach the file in pieces, and other
         // writers (kernelDB's shutdown lines) then land between them.

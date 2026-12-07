@@ -22,6 +22,7 @@ THE SOFTWARE.
 
 #include "inc/run_status.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -32,10 +33,49 @@ namespace run_status {
 
 namespace {
 
+// Length of the well-formed UTF-8 sequence starting at s[i], or 0 if it is not one.
+size_t utf8Length(const std::string& s, size_t i)
+{
+    const unsigned char c = s[i];
+    size_t n;
+    uint32_t cp;
+    if (c >= 0xc2 && c <= 0xdf) { n = 2; cp = c & 0x1f; }
+    else if (c >= 0xe0 && c <= 0xef) { n = 3; cp = c & 0x0f; }
+    else if (c >= 0xf0 && c <= 0xf4) { n = 4; cp = c & 0x07; }
+    else return 0;
+    if (i + n > s.size())
+        return 0;
+    for (size_t k = 1; k < n; k++) {
+        const unsigned char cc = s[i + k];
+        if ((cc & 0xc0) != 0x80)
+            return 0;
+        cp = (cp << 6) | (cc & 0x3f);
+    }
+    // Overlong forms, UTF-16 surrogates, beyond U+10FFFF.
+    if ((n == 3 && cp < 0x800) || (n == 4 && (cp < 0x10000 || cp > 0x10ffff)) || (cp >= 0xd800 && cp <= 0xdfff))
+        return 0;
+    return n;
+}
+
+// A JSON string. Paths and messages are bytes, not necessarily UTF-8; a byte
+// that does not start a well-formed UTF-8 sequence becomes U+FFFD, so the
+// file is always valid UTF-8.
 std::string quote(const std::string& s)
 {
     std::string out = "\"";
-    for (unsigned char c : s) {
+    for (size_t i = 0; i < s.size();) {
+        const unsigned char c = s[i];
+        if (c >= 0x80) {
+            const size_t n = utf8Length(s, i);
+            if (n == 0) {
+                out += "\\ufffd";
+                i++;
+            } else {
+                out.append(s, i, n);
+                i += n;
+            }
+            continue;
+        }
         switch (c) {
         case '"':  out += "\\\""; break;
         case '\\': out += "\\\\"; break;
@@ -51,6 +91,7 @@ std::string quote(const std::string& s)
                 out += static_cast<char>(c);
             }
         }
+        i++;
     }
     return out + "\"";
 }
@@ -107,9 +148,22 @@ void record::write() const
     int fd = ::open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
     if (fd < 0)
         return;
-    // One write: O_APPEND makes it atomic with respect to other appenders.
-    ssize_t n = ::write(fd, line.data(), line.size());
-    (void)n;
+    // One write: with O_APPEND on a local file system it lands whole, after
+    // every earlier record of every process. Should it come back short, write
+    // the rest; should that fail, end the line so the next record starts on
+    // its own (the cut record is skipped by readers).
+    size_t done = 0;
+    while (done < line.size()) {
+        ssize_t n = ::write(fd, line.data() + done, line.size() - done);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0) {
+            if (done > 0)
+                (void)!::write(fd, "\n", 1);
+            break;
+        }
+        done += n;
+    }
     ::close(fd);
 }
 

@@ -18,3 +18,10 @@
   3 env failures (filter chain needs OMNIPROBE_ROOT; build lacked -DTRITON_LLVM). After adding
   TRITON_LLVM and OMNIPROBE_ROOT: filter chain 5/5, Triton 6/6, Python host 6/6, module-load 3/3.
   acceptance.sh: 10 pass, 1 weak (docs text), 0 fail.
+- 2026-12-07 opdiag: independent review fixes (no blockers found). New suite-30 checks AC-12 on
+  the a341f3e build: unwritable status file (warning on stdout), non-UTF-8 field (file not UTF-8),
+  stderr/status kerneldb count (2 vs 1), argparse usage error (no launcher_error) fail; escaping
+  round trip and 8x48 concurrency pass (coverage). New unit tests: 4 of 8 error on a341f3e (non-UTF-8 x2,
+  wrong-typed fields, from_records raising). After the fix: suite 30 21/21, unit 26/26 + 18/18,
+  Python API e2e 12/12, module-load 3/3, robustness 9, dispatch selection 25, handler 27,
+  PythonHandler 10, exit status 7, kernel filter semantics 2.

@@ -220,4 +220,83 @@ verdict "$(check concurrent 'len(ev("launcher")) == 1 and len({r["pid"] for r in
     and len({r["pid"] for r in ev("kernel_uninstrumented")}) == 3')" \
     "3 processes, each loaded/uninstrumented/end, every line intact"
 
+# --- AC-12: review fixes (2026-12-07) -------------------------------------------
+# An unwritable status file changes nothing the application or the caller sees
+# on stdout; the launcher warns once, on stderr.
+begin "AC-12: unwritable_status_file"
+OMNIPROBE_STATUS_FILE=/nonexistent/dir/x ROCR_VISIBLE_DEVICES="$ROCR_VISIBLE_DEVICES" \
+    timeout -k 5 120 "$OMNIPROBE" -i -a MemoryAnalysis -- "${APP[@]}" > "$WORK/unwritable.out" 2> "$WORK/unwritable.err"
+rc=$?
+n_warn=$(grep -c "cannot write OMNIPROBE_STATUS_FILE" "$WORK/unwritable.err")
+if [ "$rc" -eq 0 ] && cat "$WORK/unwritable.out" "$WORK/unwritable.err" | grep -q "2 dispatches, 0 wrong results" \
+   && ! grep -q "OMNIPROBE_STATUS_FILE" "$WORK/unwritable.out" && [ "$n_warn" -eq 1 ]; then
+    pass "exit 0, kernels correct, one warning on stderr, none on stdout"
+else
+    fail "exit $rc, stderr warnings $n_warn, stdout mentions it: $(grep -c OMNIPROBE_STATUS_FILE "$WORK/unwritable.out")"
+fi
+
+# Quotes and backslashes survive the C++ writer: -k 'a\"b\\d' (an ECMAScript regex).
+begin "AC-12: escaping_round_trip"
+run escaping -i -a MemoryAnalysis -k 'a\"b\\d' -- "${APP[@]}"
+verdict "$(check escaping 'ev("interceptor_end")[0]["kernel_filter"] == r"a\"b\\d"')" "kernel_filter round-trips"
+
+# Invalid UTF-8 in a field (here the objdump path, from ROCM_PATH): the file is still UTF-8.
+begin "AC-12: non_utf8_field"
+BADDIR="$WORK/rocm_$(printf '\377\376')x"
+mkdir -p "$BADDIR/llvm/bin"
+if [ -n "$DUMP" ]; then
+    # shellcheck disable=SC2086
+    env $DUMP ROCM_PATH="$BADDIR" OMNIPROBE_STATUS_FILE="$WORK/non_utf8.status" \
+        ROCR_VISIBLE_DEVICES="$ROCR_VISIBLE_DEVICES" timeout -k 5 120 "${APP[@]}" > "$WORK/non_utf8.log" 2>&1
+    out="$(python3 -I - "$WORK/non_utf8.status" <<'PY2'
+import json, sys
+try:
+    text = open(sys.argv[1], "rb").read().decode("utf-8")
+except UnicodeDecodeError as e:
+    print(f"not UTF-8: {e}"); sys.exit()
+f = [json.loads(l) for l in text.splitlines() if json.loads(l)["event"] == "kerneldb_failed"]
+print("OK" if f and "�" in f[0]["objdump"] and f[0]["objdump"].endswith("x/llvm/bin/llvm-objdump") else f"BAD {f[:1]}")
+PY2
+)"
+    verdict "$out" "valid UTF-8, invalid bytes replaced by U+FFFD"
+else
+    fail "no environment from --env-dump"
+fi
+
+# stderr summary and status file agree on the number of failed code objects.
+begin "AC-12: kerneldb_failures_agree"
+n_rec=$(grep -c '"event": "kerneldb_failed"' "$WORK/failing_objdump.status")
+n_sum=$(sed -n 's/.*kernelDB failed on \([0-9]*\) code object.*/\1/p' "$WORK/failing_objdump.log")
+if [ "$n_rec" -ge 1 ] && [ "$n_sum" = "$n_rec" ]; then
+    pass "$n_rec code object(s) in both"
+else
+    fail "status file $n_rec, stderr summary '${n_sum}'"
+fi
+
+# Launcher usage errors (argparse) are launcher_error kind usage, not silence.
+begin "AC-12: usage_error"
+run usage -i -a MemoryAnalysis --no-such-option -- "${APP[@]}"
+out="$(check usage 'len(ev("launcher_error")) == 1 and ev("launcher_error")[0]["kind"] == "usage"
+    and "no-such-option" in ev("launcher_error")[0]["message"]')"
+[ "$STATUS" -eq 2 ] || out="exit $STATUS; $out"
+verdict "$out" "exit 2, launcher_error kind usage"
+
+# 8 processes, each dispatching 48 uninstrumented kernels 3 times, all at once.
+begin "AC-12: concurrent_writers_many"
+cat > "$WORK/many.hip" <<'HIP'
+#include <hip/hip_runtime.h>
+template <int N> __global__ void k(int* d) { d[threadIdx.x] = N; }
+template <int N> void launch(int* d) { if constexpr (N > 0) { k<N><<<1, 64>>>(d); launch<N - 1>(d); } }
+int main() { int* d; (void)hipMalloc(&d, 256); for (int i = 0; i < 3; i++) launch<48>(d);
+             (void)hipDeviceSynchronize(); return 0; }
+HIP
+"$HIPCC" --offload-arch="${ARCH:-gfx90a}" -std=c++17 "$WORK/many.hip" -o "$WORK/many" > "$WORK/many_build.log" 2>&1
+run many -i -a MemoryAnalysis -- sh -c 'for i in 1 2 3 4 5 6 7 8; do "$0" & done; wait' "$WORK/many"
+verdict "$(check many 'len({r["pid"] for r in ev("interceptor_loaded")}) == 8
+    and len({r["pid"] for r in ev("interceptor_end")}) == 8
+    and len(ev("kernel_uninstrumented")) == 8 * 48
+    and all(len(e["uninstrumented"]) == 48 and set(e["uninstrumented"].values()) == {3} for e in ev("interceptor_end"))
+    and sum(sum(e["uninstrumented"].values()) for e in ev("interceptor_end")) == 8 * 48 * 3')" \
+    "8 processes x 48 kernels: every line parses, counts sum to 1152"
+
 print_summary

@@ -329,14 +329,23 @@ def write_status(event, truncate=False, **fields):
         return
     line = json.dumps({"v": 1, "event": event, "pid": os.getpid(), **fields}) + "\n"
     flags = os.O_WRONLY | os.O_CREAT | (os.O_TRUNC if truncate else os.O_APPEND)
+    global _status_write_failed
     try:
         fd = os.open(path, flags, 0o644)
         try:
-            os.write(fd, line.encode())
+            data = line.encode()
+            while data:
+                data = data[os.write(fd, data):]
         finally:
             os.close(fd)
     except OSError as e:
-        print(f"omniprobe: WARNING: cannot write OMNIPROBE_STATUS_FILE {path}: {e.strerror}")
+        # stderr, once: stdout is the application's and the handlers' output.
+        if not _status_write_failed:
+            print(f"omniprobe: WARNING: cannot write OMNIPROBE_STATUS_FILE {path}: {e.strerror}", file=sys.stderr)
+        _status_write_failed = True
+
+_status_write_failed = False
+_dispatch_spec_reported = False
 
 def fatal(kind, message):
     """A configuration error found before the application starts: report it and exit 1."""
@@ -349,8 +358,18 @@ def dispatch_spec_arg(text):
     try:
         return dispatch_spec.normalize(text)
     except dispatch_spec.DispatchSpecError as e:
+        global _dispatch_spec_reported
         write_status("launcher_error", kind="dispatch_spec", message=str(e))
+        _dispatch_spec_reported = True
         raise argparse.ArgumentTypeError(str(e))
+
+class StatusArgumentParser(argparse.ArgumentParser):
+    """An ArgumentParser whose usage errors (exit 2) are also launcher_error records."""
+
+    def error(self, message):
+        if not _dispatch_spec_reported:   # already recorded, as kind dispatch_spec
+            write_status("launcher_error", kind="usage", message=message)
+        super().error(message)
 
 def get_omniprobe_home():
     tmp = os.path.dirname(__file__)
@@ -698,8 +717,7 @@ def load_config_files():
                 if 'name' in rec and 'description' in rec and 'lib_name' in rec:
                     analytics_config[rec['name']] = rec
                 else:
-                    print("Invalid analytic config file. Each entry must contain a name, description, and lib_name")
-                    sys.exit(1)
+                    fatal("config", "Invalid analytic config file. Each entry must contain a name, description, and lib_name")
 
 
 
@@ -935,7 +953,7 @@ def add_general_group(parser):
     return
 
 def parse_args():
-    parser = argparse.ArgumentParser(description = "Command-line interface for running intra-kernel analytics on AMD Instinct GPUs",
+    parser = StatusArgumentParser(description = "Command-line interface for running intra-kernel analytics on AMD Instinct GPUs",
         prog="omniprobe",
         formatter_class = lambda prog: argparse.RawTextHelpFormatter(
                 prog, max_help_position=30

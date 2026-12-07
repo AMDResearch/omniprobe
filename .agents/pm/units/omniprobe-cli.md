@@ -169,8 +169,8 @@ GPUs is now "first overall", not "first per GPU". Design and ruling: `done/ft_di
 and versioning rule in `docs/run-status.md`. The launcher's `write_status()` truncates the file
 and writes `launcher` first thing in `main()`; `fatal(kind, message)` prints
 `omniprobe: ERROR:` and writes `launcher_error` (kinds `no_rocm`, `python_handler`,
-`dispatch_spec`, `analyzer`, `config`); `dispatch_spec_arg` writes its record before argparse
-exits 2. The interceptor's records come from `src/run_status.cc`. Python API: `RunStatus` on every
+`dispatch_spec`, `usage`, `analyzer`, `config`); `dispatch_spec_arg` writes its record before argparse
+exits 2, and `StatusArgumentParser.error` records every other argparse error as `usage`. The interceptor's records come from `src/run_status.cc`. Python API: `RunStatus` on every
 result (`results.py`), `OmniprobeRunError(RuntimeError)` with `.returncode`/`.status`.
 Absence of the file or of a `launcher` record means *unknown* (an Omniprobe without the channel).
 
