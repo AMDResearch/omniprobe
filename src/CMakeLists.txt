@@ -36,6 +36,7 @@ set ( LIB_SRC
   ${LIB_DIR}/memory_analysis_handler.cc
   ${LIB_DIR}/library_filter.cc
   ${LIB_DIR}/dispatch_spec.cc
+  ${LIB_DIR}/run_status.cc
 )
 
 set (HEATMAP_EXAMPLE "example_heatmap")

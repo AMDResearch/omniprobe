@@ -66,6 +66,7 @@ THE SOFTWARE.
 
 
 #include "inc/interceptor.h"
+#include "inc/run_status.h"
 
 #include <rocprofiler-sdk/registration.h>
 #include <rocprofiler-sdk/intercept_table.h>
@@ -183,6 +184,7 @@ hsaInterceptor::hsaInterceptor(HsaApiTable* table, uint64_t runtime_version, uin
     signal_runner_(signal_runner), cache_watcher_(cache_watcher), kernel_cache_(table), allocator_(table, std::cerr),
         comms_mgr_(table), comms_runner_(comms_runner, std::ref(comms_mgr_))
 {
+    run_status::record("interceptor_loaded").write();
     apiTable_ = table;
     getLogDurConfig(config_);
     comms_mgr_.setConfig(config_);
@@ -367,6 +369,21 @@ hsaInterceptor::~hsaInterceptor() {
                 break;
             done += n;
         }
+        // The same facts for OMNIPROBE_STATUS_FILE (docs/run-status.md).
+        run_status::record end("interceptor_end");
+        end.counts("uninstrumented", uninstrumented_kernels_);
+        if (has_kernel_filter_)
+            end.str("kernel_filter", kernel_filter_);
+        else
+            end.null("kernel_filter");
+        end.num("kernel_filter_matched", filter_matched_)
+           .counts("kernel_filter_excluded", filter_excluded_)
+           .num("kerneldb_failures", kerneldb_failed_files_.size());
+        if (dispatcher_.valid())
+            end.null("dispatch_spec_error");
+        else
+            end.str("dispatch_spec_error", dispatcher_.error());
+        end.write();
     }
 
     // Join signal processing thread here
@@ -449,6 +466,16 @@ void hsaInterceptor::restoreHsaApi() {
 void hsaInterceptor::reportKernelDBFailure(const std::string& co_file, const std::string& what)
 {
     std::lock_guard<std::mutex> lock(uninstrumented_mutex_);
+    // Every dispatch of a kernel in this code object retries the scan; one record per code object.
+    if (kerneldb_failed_files_.insert(co_file).second) {
+        const std::string objdump = run_status::kerneldbObjdump();
+        run_status::record("kerneldb_failed")
+            .str("code_object", co_file)
+            .str("error", what)
+            .str("objdump", objdump)
+            .boolean("objdump_exists", ::access(objdump.c_str(), X_OK) == 0)
+            .write();
+    }
     if (kerneldb_failures_++ == 0)
         std::cerr << "omniprobe: ERROR: kernelDB could not read " << co_file << ": " << what << "\n"
                   << "omniprobe: ERROR: source attribution is missing for its kernels, so MemoryAnalysis and "
@@ -988,7 +1015,8 @@ hsa_kernel_dispatch_packet_t * hsaInterceptor::fixupPacket(const hsa_kernel_disp
                         // else is listed again in the end-of-run summary.
                         if (it->second.name_.rfind("__amd_rocclr_", 0) != 0) {
                             lock_guard<std::mutex> lock(uninstrumented_mutex_);
-                            uninstrumented_kernels_[it->second.name_]++;
+                            if (uninstrumented_kernels_[it->second.name_]++ == 0)
+                                run_status::record("kernel_uninstrumented").str("kernel", it->second.name_).write();
                         }
                     }
                 }

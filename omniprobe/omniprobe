@@ -317,11 +317,39 @@ def _load_dispatch_spec():
 
 dispatch_spec = _load_dispatch_spec()
 
+def write_status(event, truncate=False, **fields):
+    """Append one record to OMNIPROBE_STATUS_FILE, if set (format: docs/run-status.md).
+
+    One os.write to an O_APPEND file, like the interceptor's records, so lines from
+    several processes never interleave. truncate starts the file afresh: one run,
+    one status file.
+    """
+    path = os.environ.get("OMNIPROBE_STATUS_FILE")
+    if not path:
+        return
+    line = json.dumps({"v": 1, "event": event, "pid": os.getpid(), **fields}) + "\n"
+    flags = os.O_WRONLY | os.O_CREAT | (os.O_TRUNC if truncate else os.O_APPEND)
+    try:
+        fd = os.open(path, flags, 0o644)
+        try:
+            os.write(fd, line.encode())
+        finally:
+            os.close(fd)
+    except OSError as e:
+        print(f"omniprobe: WARNING: cannot write OMNIPROBE_STATUS_FILE {path}: {e.strerror}")
+
+def fatal(kind, message):
+    """A configuration error found before the application starts: report it and exit 1."""
+    print(f"omniprobe: ERROR: {message}")
+    write_status("launcher_error", kind=kind, message=message)
+    sys.exit(1)
+
 def dispatch_spec_arg(text):
     """argparse type for -d: validated, brackets stripped; errors exit 2 before launch."""
     try:
         return dispatch_spec.normalize(text)
     except dispatch_spec.DispatchSpecError as e:
+        write_status("launcher_error", kind="dispatch_spec", message=str(e))
         raise argparse.ArgumentTypeError(str(e))
 
 def get_omniprobe_home():
@@ -498,7 +526,7 @@ def setup_env(parms):
                     env[key] = triton_config[key]
                     env_dump[key] = triton_config[key]
             else:
-                sys.exit(1)
+                fatal("config", "invalid Triton configuration (see above)")
         else:
             print("No Triton cache location provided; assuming HIP run.")
             if validate_hip_config():
@@ -506,7 +534,7 @@ def setup_env(parms):
                     env[key] = hip_config[key]
                     env_dump[key] = hip_config[key]
             else:
-                sys.exit(1)
+                fatal("config", "invalid HIP configuration (see above)")
 
     if parms.dispatches != "all" and not parms.instrumented:
         print("--dispatches parameter is only used when running instrumented kernels. It will be ignored.")
@@ -550,11 +578,9 @@ def setup_env(parms):
     # Instrumentation scope (compile-time, Triton only)
     if parms.instrumentation_scope or parms.instrumentation_scope_file:
         if not parms.instrumented:
-            print("ERROR: --instrumentation-scope[-file] requires -i/--instrumented.")
-            sys.exit(1)
+            fatal("config", "--instrumentation-scope[-file] requires -i/--instrumented.")
         if not assume_triton:
-            print("ERROR: --instrumentation-scope[-file] is only supported for Triton runs (requires --cache-location).")
-            sys.exit(1)
+            fatal("config", "--instrumentation-scope[-file] is only supported for Triton runs (requires --cache-location).")
         if parms.instrumentation_scope:
             env['INSTRUMENTATION_SCOPE'] = parms.instrumentation_scope
             env_dump['INSTRUMENTATION_SCOPE'] = parms.instrumentation_scope
@@ -563,8 +589,7 @@ def setup_env(parms):
                 env['INSTRUMENTATION_SCOPE_FILE'] = os.path.abspath(parms.instrumentation_scope_file)
                 env_dump['INSTRUMENTATION_SCOPE_FILE'] = env['INSTRUMENTATION_SCOPE_FILE']
             else:
-                print(f"ERROR: Instrumentation scope file '{parms.instrumentation_scope_file}' not found.")
-                sys.exit(1)
+                fatal("config", f"Instrumentation scope file '{parms.instrumentation_scope_file}' not found.")
 
     if 'LD_LIBRARY_PATH' in env:
         env['LD_LIBRARY_PATH'] = ':'.join([handler_lib_dir, env["LD_LIBRARY_PATH"]])
@@ -939,24 +964,24 @@ def preflight(parms):
             print(f"omniprobe: ROCM_PATH={os.environ['ROCM_PATH']} has no llvm/bin/llvm-objdump; using {rocm}")
         os.environ["ROCM_PATH"] = rocm
     if parms.instrumented and not rocm:
-        print("omniprobe: ERROR: no ROCm installation with llvm/bin/llvm-objdump found (tried ROCM_PATH, the "
+        fatal("no_rocm", "no ROCm installation with llvm/bin/llvm-objdump found (tried ROCM_PATH, the "
               "ROCm liblogDuration64.so links against, hipconfig/rocminfo/hipcc on PATH, /opt/rocm-*, /opt/rocm). "
               "Instrumented runs need it for source attribution; set ROCM_PATH.")
-        sys.exit(1)
     python_lib = analytics_config.get("PythonHandler", {}).get("lib_name")
     if python_lib and any(os.path.basename(h) == python_lib for h in parms.handlers):
         module = os.environ.get("OMNIPROBE_PYTHON_HANDLER", "")
         if not module:
-            print("omniprobe: ERROR: -a PythonHandler needs OMNIPROBE_PYTHON_HANDLER set to a .py file or an importable module name.")
-            sys.exit(1)
+            fatal("python_handler", "-a PythonHandler needs OMNIPROBE_PYTHON_HANDLER set to a .py file or an importable module name.")
         if module.endswith(".py") and not os.path.isfile(module):
-            print(f"omniprobe: ERROR: OMNIPROBE_PYTHON_HANDLER={module}: no such file.")
-            sys.exit(1)
+            fatal("python_handler", f"OMNIPROBE_PYTHON_HANDLER={module}: no such file.")
 
 def main():
     print("\nOmniprobe is developed by Advanced Micro Devices, Research and Advanced Development")
     print("Copyright (c) 2026 Advanced Micro Devices. All rights reserved.\n")
     logging.basicConfig(format="%(message)s", level=logging.INFO)
+    # First, so that the file says "a launcher with the status channel ran" even
+    # when the arguments are rejected (docs/run-status.md).
+    write_status("launcher", truncate=True)
     global analytics_config
     load_config_files()
     parms  = parse_args()
@@ -969,12 +994,10 @@ def main():
                 handlers.append(os.path.join(handler_lib_dir, analytics_config[h]['lib_name']))
             else:
                 # Ignoring it used to run the default handlers instead, with exit 0.
-                print(f"omniprobe: ERROR: '{h}' is not an analyzer. Valid: {', '.join(sorted(analytics_config))}, or a path to a handler plugin (.so).")
-                sys.exit(1)
+                fatal("analyzer", f"'{h}' is not an analyzer. Valid: {', '.join(sorted(analytics_config))}, or a path to a handler plugin (.so).")
         else:
             if not os.path.isfile(h):
-                print(f"omniprobe: ERROR: handler plugin '{h}' does not exist.")
-                sys.exit(1)
+                fatal("analyzer", f"handler plugin '{h}' does not exist.")
             handlers.append(os.path.abspath(h))
     parms.handlers = handlers
     if len(parms.remaining) != 0 and not parms.dump_env:

@@ -189,6 +189,7 @@ private:
     std::thread cache_watcher_;
     std::mutex mutex_;
     unsigned kerneldb_failures_ = 0;   // guarded by uninstrumented_mutex_
+    std::set<std::string> kerneldb_failed_files_;   // guarded by uninstrumented_mutex_
     std::string kernel_filter_;
     uint64_t filter_matched_ = 0;                        // guarded by uninstrumented_mutex_
     std::map<std::string, uint64_t> filter_excluded_;    // guarded by uninstrumented_mutex_

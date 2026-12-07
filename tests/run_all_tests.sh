@@ -193,6 +193,11 @@ run_suite "PythonHandler in a Python host" "${SCRIPT_DIR}/test_python_host.sh"
 # /tmp (tmpnam: /tmp/fileXXXXXX) are removed at exit. Needs a GPU.
 run_suite "Temporary code objects" "${SCRIPT_DIR}/test_temp_code_objects.sh"
 
+# Suite 30: ft_structured-run-status — OMNIPROBE_STATUS_FILE records (launcher,
+# interceptor, kernelDB failures, -k/-d/handler errors, several processes).
+# Needs a GPU.
+run_suite "Structured run status" "${SCRIPT_DIR}/test_run_status.sh"
+
 # Summary
 echo ""
 echo "================================================================================"

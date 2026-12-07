@@ -22,6 +22,7 @@ THE SOFTWARE.
 
 #include "inc/utils.h"
 #include "inc/library_filter.h"
+#include "inc/run_status.h"
 #include "kernelDB.h"
 #include <algorithm>
 #include <regex>
@@ -1309,6 +1310,7 @@ void handlerManager::getMessageHandlers(const std::string& strKernel, uint64_t d
 [[noreturn]] static void fatalHandlerError(const std::string& msg)
 {
     std::cerr << "omniprobe: ERROR: " << msg << std::endl;
+    run_status::record("handler_error").str("message", msg).write();
     std::cout.flush();
     std::cerr.flush();
     _exit(1);
