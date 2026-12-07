@@ -6,7 +6,8 @@
 records from the launcher and interceptor (docs/run-status.md), `RunStatus` on every Python API
 result and `OmniprobeRunError`, so IntelliKit (PR #214) can stop matching log text. Suite 30 added.
 Branch `structured-diagnostics` (from fb26461) awaits the supervisor's review and push; a separate
-worker switches IntelliKit to the new API. `/work1/amd` was full during this session: see the
+worker switches IntelliKit to the new API. An independent review found no blockers; its eight points are fixed
+in 9975ca8 (suite 30 now 21 checks; `RunStatus` never raises on a corrupt file). `/work1/amd` was full during this session: see the
 `testing` unit before running suites.
 
 ## gfx90a validation — 2026-11-09 (opdisp, MI210 node) — read first
@@ -435,6 +436,7 @@ the script — open, unmerged, and no fix for upstream; it does not explain #124
 
 ## Recent Decisions
 
+- 2026-12-07 leak-scan (opdiag review-fix close): scanned a341f3e..9975ca8 (1 commit, zero hits). The commit carrying this line is outside that range; re-derive the range at push time.
 - 2026-12-07 leak-scan (opdiag close): scanned fb26461..3ead9ff (3 commits, 1333 lines, 514 tracked files, zero hits). The commit carrying this line is outside that range; re-derive the range at push time.
 - 2026-11-09 leak-scan (oplds close): scanned 6aefd17..3ac6b8e (3 commits, 767 added lines, 3
   messages, 502 tracked files, zero hits outside the baseline). The commit carrying this note is
