@@ -646,6 +646,7 @@ documented here for debugging and advanced use cases.
 | `INSTRUMENTATION_SCOPE_FILE` | `--instrumentation-scope-file` | Scope filter file (Triton) |
 | `ROCM_PATH` | — | ROCm whose `llvm/bin/llvm-objdump` kernelDB runs (source attribution). If unset or lacking it, the CLI picks, in order: the ROCm `liblogDuration64.so` links against, `hipconfig --rocmpath`, `rocminfo`/`hipcc` on `PATH`, `/opt/rocm-*`, `/opt/rocm`; an instrumented run with none of them is an error |
 | `OMNIPROBE_PYTHON_HANDLER` | — | Python module for `-a PythonHandler` (set by you; see PythonHandler) |
+| `OMNIPROBE_STATUS_FILE` | — | File that receives the run's status as JSON lines, for programs that drive Omniprobe (set by you; see [Run status file](run-status.md)) |
 
 Configuration errors end the run with `omniprobe: ERROR: ...` and exit status 1
 before the application runs: an unknown analyzer name, a handler plugin that
@@ -695,7 +696,26 @@ malformed one raises `DispatchSpecError`, a `ValueError`, before anything runs.
 Every per-dispatch result has `dispatch_id` and `kernel_dispatch`;
 the two trace methods also take `max_records=None`. Every result has
 `uninstrumented_kernels: dict[str, int]` (kernel name → dispatches that ran
-without an instrumented clone and are therefore missing from the result).
+without an instrumented clone and are therefore missing from the result) and
+`status`, a `RunStatus` read from the [run status file](run-status.md):
+
+| `RunStatus` field | Type | Meaning |
+|-------------------|------|---------|
+| `channel` | bool | The launcher wrote status records; False means an Omniprobe without them, and every other field is unknown |
+| `interceptor_loaded` | bool | Some process loaded the interceptor |
+| `interceptor_finished` | bool | Every such process reached its exit summary |
+| `launcher_errors` | list[`LauncherError(kind, message)`] | Configuration errors found before the application started |
+| `handler_errors` | list[str] | Handler plugins that could not be used |
+| `kerneldb_failures` | list[`KernelDBFailure(code_object, error, objdump, objdump_exists)`] | Code objects without source attribution; `objdump_exists=False`: a ROCm tool is missing |
+| `uninstrumented_kernels` | dict[str, int] | As the result's `uninstrumented_kernels` |
+| `kernel_filter` | str or None | The `-k` regex |
+| `kernel_filter_matched` | int | Instrumented dispatches the filter let through |
+| `kernel_filter_excluded` | dict[str, int] | Kernel → instrumented dispatches the filter turned away |
+| `dispatch_spec_error` | str or None | A malformed dispatch spec reached the runtime |
+| `records` | list[dict] | Every record, as read |
+
+Counts are summed over all processes of the run. `RunStatus.from_file(path)` reads a
+status file written by a run you started yourself.
 
 **`Omniprobe(omniprobe_path=None)`** — Constructor. Uses an explicit path,
 else `omniprobe` on `PATH`, else the launcher shipped next to the package
@@ -738,7 +758,7 @@ truncated)`, each `BBRecord` with the same wave fields plus `basic_block_id`,
 | Exception | Condition |
 |-----------|-----------|
 | `FileNotFoundError` | `omniprobe` binary not found |
-| `RuntimeError` | Non-zero exit code (includes stderr) |
+| `OmniprobeRunError` (a `RuntimeError`) | Non-zero exit code; message includes stderr, `.returncode` and `.status` (a `RunStatus`) say why |
 | `ValueError` | Malformed JSON output |
 
 ### Module location

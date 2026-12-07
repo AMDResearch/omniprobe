@@ -1,12 +1,130 @@
 """Result dataclasses for Omniprobe analysis output."""
 
+import json
 from dataclasses import dataclass, field
+from typing import Optional
 
 
 # Every top-level result carries ``uninstrumented_kernels``: kernel name ->
 # number of dispatches that ran without an instrumented clone (from omniprobe's
 # end-of-run summary). Those kernels are missing from the analysis; a non-empty
-# dict means the result is partial.
+# dict means the result is partial. Every top-level result also carries
+# ``status``, a :class:`RunStatus`.
+
+
+STATUS_VERSION = 1
+
+
+@dataclass
+class KernelDBFailure:
+    """kernelDB could not read a code object, so its kernels have no source attribution.
+
+    ``objdump`` is the llvm-objdump kernelDB runs (``$ROCM_PATH/llvm/bin/llvm-objdump``,
+    else ``/opt/rocm/llvm/bin/llvm-objdump``); ``objdump_exists`` False means a ROCm
+    tool is missing: an environment problem, not a build problem.
+    """
+    code_object: str
+    error: str
+    objdump: str
+    objdump_exists: bool
+
+
+@dataclass
+class LauncherError:
+    """A configuration error the launcher found before starting the application.
+
+    ``kind`` is one of ``no_rocm``, ``python_handler``, ``dispatch_spec``,
+    ``analyzer``, ``config``; new kinds may be added.
+    """
+    kind: str
+    message: str
+
+
+@dataclass
+class RunStatus:
+    """What happened in a run, from the records of ``OMNIPROBE_STATUS_FILE``.
+
+    See docs/run-status.md. ``channel`` False means no launcher record was
+    seen: an Omniprobe without the status channel, so every other field is
+    unknown rather than OK. Counts and kernel lists are summed over every
+    process that loaded the interceptor.
+    """
+    channel: bool = False                 # a launcher record was written
+    interceptor_loaded: bool = False      # some process loaded the interceptor
+    interceptor_finished: bool = False    # every such process reached its exit summary
+    launcher_errors: list[LauncherError] = field(default_factory=list)
+    handler_errors: list[str] = field(default_factory=list)
+    kerneldb_failures: list[KernelDBFailure] = field(default_factory=list)
+    # Kernel -> dispatches without an instrumented clone (HIP runtime helper kernels
+    # __amd_rocclr_* left out). For a process that died before its exit summary,
+    # each kernel it reported counts 1.
+    uninstrumented_kernels: dict[str, int] = field(default_factory=dict)
+    kernel_filter: Optional[str] = None   # the -k regex, None without -k
+    kernel_filter_matched: int = 0        # instrumented dispatches the filter let through
+    kernel_filter_excluded: dict[str, int] = field(default_factory=dict)   # kernel -> dispatches turned away
+    dispatch_spec_error: Optional[str] = None   # LOGDUR_DISPATCHES rejected by the runtime
+    records: list[dict] = field(default_factory=list)   # every record, as read
+
+    @classmethod
+    def from_records(cls, records: list[dict]) -> "RunStatus":
+        status = cls(records=list(records))
+        loaded, ended, early = set(), set(), {}
+        for r in records:
+            if r.get("v") != STATUS_VERSION:
+                continue
+            event, pid = r.get("event"), r.get("pid")
+            if event == "launcher":
+                status.channel = True
+            elif event == "launcher_error":
+                status.launcher_errors.append(LauncherError(r.get("kind", ""), r.get("message", "")))
+            elif event == "interceptor_loaded":
+                loaded.add(pid)
+            elif event == "handler_error":
+                status.handler_errors.append(r.get("message", ""))
+            elif event == "kerneldb_failed":
+                status.kerneldb_failures.append(KernelDBFailure(
+                    r.get("code_object", ""), r.get("error", ""), r.get("objdump", ""),
+                    bool(r.get("objdump_exists", False))))
+            elif event == "kernel_uninstrumented":
+                early.setdefault(pid, []).append(r.get("kernel", ""))
+            elif event == "interceptor_end":
+                ended.add(pid)
+                _add_counts(status.uninstrumented_kernels, r.get("uninstrumented", {}))
+                if r.get("kernel_filter") is not None:
+                    status.kernel_filter = r["kernel_filter"]
+                status.kernel_filter_matched += r.get("kernel_filter_matched", 0)
+                _add_counts(status.kernel_filter_excluded, r.get("kernel_filter_excluded", {}))
+                if r.get("dispatch_spec_error") and status.dispatch_spec_error is None:
+                    status.dispatch_spec_error = r["dispatch_spec_error"]
+        for pid, kernels in early.items():
+            if pid not in ended:
+                _add_counts(status.uninstrumented_kernels, {k: 1 for k in kernels})
+        status.interceptor_loaded = bool(loaded)
+        status.interceptor_finished = bool(loaded) and loaded <= ended
+        return status
+
+    @classmethod
+    def from_file(cls, path) -> "RunStatus":
+        """Read a status file; a missing file gives the all-unknown status."""
+        try:
+            with open(path) as f:
+                lines = f.read().splitlines()
+        except OSError:
+            return cls()
+        records = []
+        for line in lines:
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue   # a writer that died mid-record; the others still count
+            if isinstance(record, dict):
+                records.append(record)
+        return cls.from_records(records)
+
+
+def _add_counts(total: dict[str, int], counts: dict[str, int]) -> None:
+    for name, n in counts.items():
+        total[name] = total.get(name, 0) + n
 
 
 @dataclass
@@ -67,6 +185,7 @@ class MemoryAnalysisResult:
     """Top-level result from memory analysis."""
     kernels: list[KernelMemoryResult] = field(default_factory=list)
     uninstrumented_kernels: dict[str, int] = field(default_factory=dict)
+    status: RunStatus = field(default_factory=RunStatus)
 
 
 @dataclass
@@ -103,6 +222,7 @@ class BasicBlockResult:
     """Top-level result from basic block analysis."""
     kernels: list[KernelBBResult] = field(default_factory=list)
     uninstrumented_kernels: dict[str, int] = field(default_factory=dict)
+    status: RunStatus = field(default_factory=RunStatus)
 
 
 @dataclass
@@ -130,6 +250,7 @@ class HeatmapResult:
     """Top-level result from the Heatmap analyzer."""
     kernels: list[KernelHeatmap] = field(default_factory=list)
     uninstrumented_kernels: dict[str, int] = field(default_factory=dict)
+    status: RunStatus = field(default_factory=RunStatus)
 
 
 @dataclass
@@ -174,6 +295,7 @@ class AddressTrace:
     records: list[AddressRecord] = field(default_factory=list)
     truncated: bool = False
     uninstrumented_kernels: dict[str, int] = field(default_factory=dict)
+    status: RunStatus = field(default_factory=RunStatus)
 
 
 @dataclass
@@ -207,3 +329,4 @@ class BasicBlockTrace:
     records: list[BBRecord] = field(default_factory=list)
     truncated: bool = False
     uninstrumented_kernels: dict[str, int] = field(default_factory=dict)
+    status: RunStatus = field(default_factory=RunStatus)

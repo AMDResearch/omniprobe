@@ -1,6 +1,6 @@
 """Omniprobe Python API — programmatic access to GPU kernel analysis."""
 
-from .omniprobe import Omniprobe
+from .omniprobe import Omniprobe, OmniprobeRunError
 from .dispatch_spec import DispatchSpecError
 from .results import (
     AddressRecord,
@@ -12,14 +12,18 @@ from .results import (
     HeatmapPage,
     HeatmapResult,
     KernelBBResult,
+    KernelDBFailure,
     KernelHeatmap,
     KernelMemoryResult,
+    LauncherError,
     MemoryAccess,
     MemoryAnalysisResult,
+    RunStatus,
 )
 
 __all__ = [
     "Omniprobe",
+    "OmniprobeRunError",
     "DispatchSpecError",
     "AddressRecord",
     "AddressTrace",
@@ -30,8 +34,11 @@ __all__ = [
     "HeatmapPage",
     "HeatmapResult",
     "KernelBBResult",
+    "KernelDBFailure",
     "KernelHeatmap",
     "KernelMemoryResult",
+    "LauncherError",
     "MemoryAccess",
     "MemoryAnalysisResult",
+    "RunStatus",
 ]

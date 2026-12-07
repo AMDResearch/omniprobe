@@ -120,6 +120,34 @@ def uninstrumented():
     assert r.uninstrumented_kernels == {"plain_kernel(int*) [clone .kd]": 2}, r.uninstrumented_kernels
     return "plain_kernel reported with 2 dispatches"
 
+def run_status():
+    # ft_structured-run-status: the run's status from OMNIPROBE_STATUS_FILE.
+    r = op.analyze_memory(f"{k}/dual_kernel_test")
+    s = r.status
+    assert (s.channel, s.interceptor_loaded, s.interceptor_finished) == (True, True, True), s
+    assert not (s.launcher_errors or s.handler_errors or s.kerneldb_failures or s.dispatch_spec_error), s
+    assert s.kernel_filter is None and s.uninstrumented_kernels == {}, s
+    u = op.analyze_memory(f"{out}/plain").status
+    assert u.uninstrumented_kernels == {"plain_kernel(int*) [clone .kd]": 2}, u
+    return f"normal run: {len(s.records)} records; uninstrumented: {u.uninstrumented_kernels}"
+
+def run_status_filter():
+    r = op.analyze_memory(f"{k}/dual_kernel_test", kernel_filter="no_such_kernel_xyz")
+    s = r.status
+    assert s.kernel_filter == "no_such_kernel_xyz" and s.kernel_filter_matched == 0, s
+    assert len(s.kernel_filter_excluded) == 2, s.kernel_filter_excluded
+    return f"-k matched nothing; excluded {sorted(s.kernel_filter_excluded)}"
+
+def run_error():
+    from omniprobe.api import OmniprobeRunError
+    try:
+        op.analyze_memory("false")
+    except OmniprobeRunError as e:
+        assert isinstance(e, RuntimeError) and e.returncode == 1, e.returncode
+        assert e.status.channel and not e.status.interceptor_loaded, e.status
+        return "OmniprobeRunError, returncode 1, launcher record, interceptor not loaded"
+    raise AssertionError("no OmniprobeRunError")
+
 def flat_counted():
     # -O0: every access is flat. Classified at run time, so analyzed; only the
     # wave whose lanes mix LDS and global stays counted as unanalyzed.
@@ -133,9 +161,20 @@ def flat_counted():
 
 for name, fn in [("heatmap", heatmap), ("log_addresses", addresses), ("log_addresses_max_records", addresses_truncated),
                  ("log_basic_blocks_matches_analysis", basic_blocks), ("memory_access_fields", memory_fields),
-                 ("uninstrumented_kernels", uninstrumented), ("flat_accesses_counted", flat_counted)]:
+                 ("uninstrumented_kernels", uninstrumented), ("flat_accesses_counted", flat_counted),
+                 ("run_status", run_status), ("run_status_kernel_filter", run_status_filter),
+                 ("run_error_status", run_error)]:
     check(name, fn)
 PY
+
+# The unit tests (no GPU): parsers, RunStatus and OmniprobeRunError against canned CLI output.
+for unit in test_python_api test_run_status_api; do
+    if python3 -I "$SCRIPT_DIR/$unit.py" > "$OUT/$unit.log" 2>&1; then
+        echo "RESULT PASS $unit: $(grep '^Ran ' "$OUT/$unit.log")" >> "$OUT/results.txt"
+    else
+        echo "RESULT FAIL $unit: $(tail -1 "$OUT/$unit.log"); see $OUT/$unit.log" >> "$OUT/results.txt"
+    fi
+done
 
 while read -r _ verdict name rest; do
     TESTS_RUN=$((TESTS_RUN + 1))
@@ -149,8 +188,8 @@ while read -r _ verdict name rest; do
     fi
 done < <(grep '^RESULT ' "$OUT/results.txt")
 
-if [ "$TESTS_RUN" -ne 7 ]; then
-    echo -e "${RED}ERROR: expected 7 results, got $TESTS_RUN; see $OUT/results.txt${NC}"
+if [ "$TESTS_RUN" -ne 12 ]; then
+    echo -e "${RED}ERROR: expected 12 results, got $TESTS_RUN; see $OUT/results.txt${NC}"
     TESTS_FAILED=$((TESTS_FAILED + 1))
 fi
 

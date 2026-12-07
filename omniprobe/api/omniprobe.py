@@ -1,6 +1,7 @@
 """Python API for driving Omniprobe and parsing structured JSON results."""
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -23,6 +24,7 @@ from .results import (
     KernelMemoryResult,
     MemoryAccess,
     MemoryAnalysisResult,
+    RunStatus,
 )
 
 T = TypeVar("T")
@@ -31,6 +33,20 @@ T = TypeVar("T")
 # clone (src/interceptor.cc, ~hsaInterceptor).
 _UNINSTRUMENTED_HEADER = "kernel(s) ran uninstrumented because no instrumented clone was found"
 _UNINSTRUMENTED_ENTRY = re.compile(r"^  (.*) \((\d+) dispatch(?:es)?\)$")
+
+
+class OmniprobeRunError(RuntimeError):
+    """omniprobe exited non-zero.
+
+    ``returncode`` is omniprobe's exit status and ``status`` the run's
+    :class:`RunStatus` (e.g. ``status.launcher_errors`` for a configuration
+    error found before the application started).
+    """
+
+    def __init__(self, message: str, returncode: int, status: RunStatus) -> None:
+        super().__init__(message)
+        self.returncode = returncode
+        self.status = status
 
 
 class Omniprobe:
@@ -113,14 +129,14 @@ class Omniprobe:
         -------
         MemoryAnalysisResult
         """
-        raw, log = self._run(
+        raw, log, status = self._run(
             command,
             analyzer="MemoryAnalysis",
             kernel_filter=kernel_filter,
             dispatches=dispatches,
         )
         result = self._parse_memory(raw)
-        result.uninstrumented_kernels = self._parse_uninstrumented(log)
+        self._attach_status(result, status, log)
         return result
 
     def analyze_basic_blocks(
@@ -144,14 +160,14 @@ class Omniprobe:
         -------
         BasicBlockResult
         """
-        raw, log = self._run(
+        raw, log, status = self._run(
             command,
             analyzer="BasicBlockAnalysis",
             kernel_filter=kernel_filter,
             dispatches=dispatches,
         )
         result = self._parse_basic_blocks(raw)
-        result.uninstrumented_kernels = self._parse_uninstrumented(log)
+        self._attach_status(result, status, log)
         return result
 
     def analyze_heatmap(
@@ -185,9 +201,9 @@ class Omniprobe:
                 )
             return result
 
-        result, log = self._run_and_parse(
+        result, log, status = self._run_and_parse(
             command, "Heatmap", kernel_filter, dispatches, parse)
-        result.uninstrumented_kernels = self._parse_uninstrumented(log)
+        self._attach_status(result, status, log)
         return result
 
     def log_addresses(
@@ -237,9 +253,9 @@ class Omniprobe:
                 )
             return trace
 
-        trace, log = self._run_and_parse(
+        trace, log, status = self._run_and_parse(
             command, "AddressLogger", kernel_filter, dispatches, parse)
-        trace.uninstrumented_kernels = self._parse_uninstrumented(log)
+        self._attach_status(trace, status, log)
         return trace
 
     def log_basic_blocks(
@@ -283,9 +299,9 @@ class Omniprobe:
                 )
             return trace
 
-        trace, log = self._run_and_parse(
+        trace, log, status = self._run_and_parse(
             command, "BasicBlockLogger", kernel_filter, dispatches, parse)
-        trace.uninstrumented_kernels = self._parse_uninstrumented(log)
+        self._attach_status(trace, status, log)
         return trace
 
     # ------------------------------------------------------------------
@@ -299,17 +315,22 @@ class Omniprobe:
         kernel_filter: Optional[str],
         dispatches: str,
         parse: Callable[[Path], T],
-    ) -> tuple[T, str]:
+    ) -> tuple[T, str, RunStatus]:
         """Run *analyzer* with ``-t json -o <tmp>``, then ``parse(<tmp>)``.
 
-        Returns the parsed result and omniprobe's combined stdout/stderr.
-        Raises RuntimeError if omniprobe exits non-zero.
+        Returns the parsed result, omniprobe's combined stdout/stderr and the
+        run's status (from OMNIPROBE_STATUS_FILE, see docs/run-status.md).
+        Raises OmniprobeRunError if omniprobe exits non-zero.
         """
         dispatches = dispatch_spec.normalize(dispatches)
         with tempfile.NamedTemporaryFile(
             suffix=".json", prefix="omniprobe_", delete=False
         ) as tmp:
             tmp_path = Path(tmp.name)
+        with tempfile.NamedTemporaryFile(
+            suffix=".status", prefix="omniprobe_", delete=False
+        ) as tmp:
+            status_path = Path(tmp.name)
 
         try:
             args = [
@@ -329,17 +350,22 @@ class Omniprobe:
                 args,
                 capture_output=True,
                 text=True,
+                env={**os.environ, "OMNIPROBE_STATUS_FILE": str(status_path)},
             )
+            status = RunStatus.from_file(status_path)
 
             if result.returncode != 0:
-                raise RuntimeError(
+                raise OmniprobeRunError(
                     f"omniprobe exited with code {result.returncode}: "
-                    f"{result.stderr or result.stdout}"
+                    f"{result.stderr or result.stdout}",
+                    result.returncode,
+                    status,
                 )
 
-            return parse(tmp_path), (result.stdout or "") + (result.stderr or "")
+            return parse(tmp_path), (result.stdout or "") + (result.stderr or ""), status
         finally:
             tmp_path.unlink(missing_ok=True)
+            status_path.unlink(missing_ok=True)
 
     def _run(
         self,
@@ -347,8 +373,8 @@ class Omniprobe:
         analyzer: str,
         kernel_filter: Optional[str],
         dispatches: str,
-    ) -> tuple[str, str]:
-        """Invoke the omniprobe CLI; return the raw JSON text and its log."""
+    ) -> tuple[str, str, RunStatus]:
+        """Invoke the omniprobe CLI; return the raw JSON text, its log and the run status."""
         def read(path: Path) -> str:
             if path.exists() and path.stat().st_size > 0:
                 return path.read_text()
@@ -372,6 +398,19 @@ class Omniprobe:
                     raise ValueError(
                         f"Malformed JSON from omniprobe on line {n}: {exc}"
                     ) from exc
+
+    @classmethod
+    def _attach_status(cls, result, status: RunStatus, log: str) -> None:
+        """Set ``status`` and ``uninstrumented_kernels`` on a top-level result.
+
+        The kernel counts come from the status records; the log's exit summary
+        is read only when there are none (a launcher without the status channel).
+        """
+        result.status = status
+        if status.interceptor_loaded:
+            result.uninstrumented_kernels = dict(status.uninstrumented_kernels)
+        else:
+            result.uninstrumented_kernels = cls._parse_uninstrumented(log)
 
     @staticmethod
     def _parse_uninstrumented(log: str) -> dict[str, int]:
