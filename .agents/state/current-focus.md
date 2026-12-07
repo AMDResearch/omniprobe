@@ -1,5 +1,14 @@
 # Current Focus
 
+## Structured run status — done 2026-12-07 (opdiag, MI210 node, branch `structured-diagnostics`) — read first
+
+`ft_structured-run-status` is complete (packet in `done/`): `OMNIPROBE_STATUS_FILE` JSON-lines
+records from the launcher and interceptor (docs/run-status.md), `RunStatus` on every Python API
+result and `OmniprobeRunError`, so IntelliKit (PR #214) can stop matching log text. Suite 30 added.
+Branch `structured-diagnostics` (from fb26461) awaits the supervisor's review and push; a separate
+worker switches IntelliKit to the new API. `/work1/amd` was full during this session: see the
+`testing` unit before running suites.
+
 ## gfx90a validation — 2026-11-09 (opdisp, MI210 node) — read first
 
 Main 55de59a on gfx90a: 28/28 suites (suite 20 excluded on a shared node) + module-load 3/3.

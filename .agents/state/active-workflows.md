@@ -126,6 +126,7 @@ Note that two overlaps recorded above are still live and still matter on resume:
 | iv_lds-bank-model | investigation | 2026-11-09 |
 | ft_dispatch-selection | feature | 2026-11-09 |
 | bf_pyhandler-python-host-deadlock | bugfix | 2026-11-09 |
+| ft_structured-run-status | feature | 2026-12-07 |
 
 ## Completed (migrated from KT)
 

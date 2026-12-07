@@ -142,6 +142,16 @@ kernelDB keyed the kernel under (kernelDB drops the last `.`-component of undema
 both flavours (`a` → letter-leading, `c` → digit-leading). An end-of-run summary on stderr lists
 kernels that ran without an instrumented clone (`__amd_rocclr_` blit kernels excluded).
 
+## Run status records (2026-12-07)
+
+`run_status::record(event)...write()` (`src/run_status.cc`) appends one JSON line with one
+`write(2)` to `O_APPEND` `$OMNIPROBE_STATUS_FILE` (no-op when unset). Written from:
+the constructor (`interceptor_loaded`), `reportKernelDBFailure` (`kerneldb_failed`, once per code
+object via `kerneldb_failed_files_`; `objdump` mirrors kerneldb's path rule),
+`fixupPacket` (`kernel_uninstrumented`, first dispatch per kernel, under `uninstrumented_mutex_`),
+the destructor after the summary (`interceptor_end`), and `fatalHandlerError` in `utils.cc`
+(`handler_error`, before `_exit(1)`). Keep the end record's fields in step with the stderr summary.
+
 ## Open Questions
 
 None.
@@ -154,3 +164,4 @@ None.
 2026-10-27 (mechanical re-check only: every file path and code symbol named in this unit exists in the tree; prose claims not re-read; no corrections)
 2026-11-08 (demangler-key defects fixed; kernelDBName; uninstrumented-kernel summary; data-flow steps not re-read)
 2026-11-08 (second session: -k regex semantics and no-match warning, kernelDB-failure and per-packet fallbacks, faulted-dispatch grace, one-write exit summary; verified by reading src/interceptor.cc signal_runner/abandonPendingSignals/runKernelInstrumented at 22c4d95 and the bf_* packets; data-flow steps 1-7 not re-read)
+- 2026-12-07 (opdiag): run-status section added; verified against 2136f83/17b60b1.

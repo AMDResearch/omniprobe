@@ -270,6 +270,25 @@ Workflows whose write scope reaches into `tests/`. State (= directory under `.ag
   excluded (shared node), plus module-load 3/3. Each suite ran under `flock -s`, suite 26 under
   `flock -x`, through a scratch-only edit of `run_suite`; the runner itself has no lock support.
 
+## Added 2026-12-07 (MI210): suite 30, a full /work1 fileset, building outside the repo
+
+- Suite 30 **Structured run status** (`test_run_status.sh`, AC-1..AC-8 of `ft_structured-run-status`):
+  `OMNIPROBE_STATUS_FILE` records. AC-3 bypasses the launcher via `--env-dump` because the launcher
+  replaces a `ROCM_PATH` without llvm-objdump. The Python API suite now also runs the unit tests
+  (`test_python_api.py`, `test_run_status_api.py`); it expects 12 results.
+- **To test an old `omniprobe/api` against a new build, run from inside the old tree**: Python puts
+  the cwd first on `sys.path`, and `omniprobe/` is a namespace package, so from the worktree root
+  the "old" run silently imported the new API (and passed).
+- **`/work1/amd` is a ~24 TB fileset shared with other users and can be full** (2026-12-07: 0 blocks
+  free; `df /work1` showed it, `df /work1/amd/...` too). Then every suite fails at `mkdir` of
+  `tests/test_output`. Suite 15 writes an ~800 MB `trace.jsonl` there. Workaround that worked:
+  symlink `tests/test_output` to `/tmp/<dir>` (the symlink is untracked: `.gitignore` has
+  `test_output/`, which does not match a symlink; delete it afterwards).
+- With `BUILD_DIR` outside the repo: the library filter chain suite ignores `BUILD_DIR`
+  (set `OMNIPROBE_ROOT`), and suites 6/28 need the build configured with `-DTRITON_LLVM`.
+- 2026-12-07 on gfx90a (MI210 VM, GPU 0), `structured-diagnostics` at 17b60b1: 27/27 run suites
+  pass (suite 20 excluded; 3-5 skipped, no instrumented rocBLAS/hipBLASLt env) + module-load 3/3.
+
 `tests/run_all_tests.sh` is shared and append-only: each packet adds its own `run_suite` line and edits no other.
 
 ## Last Verified
@@ -294,3 +313,4 @@ Workflows whose write scope reaches into `tests/`. State (= directory under `.ag
 - 2026-11-08 (third session): suites 25-27 section.
 - 2026-11-08 (fourth session): final main `113d53b` on gfx90a (MI210 VM, 1 GPU, fuseblk), fresh clone
   built in /tmp: 27/27 suites (3-5 after rebuilding the three driver binaries) + module-load 3/3.
+- 2026-12-07 (opdiag): run-status section added; verified against 2136f83/17b60b1.

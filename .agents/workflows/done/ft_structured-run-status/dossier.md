@@ -4,7 +4,7 @@
 
 - Workflow ID: ft_structured-run-status
 - Workflow Type: feature
-- Lifecycle State: active
+- Lifecycle State: done
 - Owner / Current Executor: opdiag (worker), supervised
 - Dependencies On Other Active Workflows: none
 - Base Commit: fb26461 (branch `structured-diagnostics`)

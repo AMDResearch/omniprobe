@@ -163,6 +163,17 @@ a `build/api` symlink). Output carries `kernel_dispatch` beside the global `disp
 `handler-pipeline`). `-d random` was removed (its error points to `-d 1::100`); `-d 1` on several
 GPUs is now "first overall", not "first per GPU". Design and ruling: `done/ft_dispatch-selection`.
 
+## Run status file (2026-12-07, `ft_structured-run-status`)
+
+`OMNIPROBE_STATUS_FILE=<path>`: JSON lines for programs (IntelliKit) instead of log text; format
+and versioning rule in `docs/run-status.md`. The launcher's `write_status()` truncates the file
+and writes `launcher` first thing in `main()`; `fatal(kind, message)` prints
+`omniprobe: ERROR:` and writes `launcher_error` (kinds `no_rocm`, `python_handler`,
+`dispatch_spec`, `analyzer`, `config`); `dispatch_spec_arg` writes its record before argparse
+exits 2. The interceptor's records come from `src/run_status.cc`. Python API: `RunStatus` on every
+result (`results.py`), `OmniprobeRunError(RuntimeError)` with `.returncode`/`.status`.
+Absence of the file or of a `launcher` record means *unknown* (an Omniprobe without the channel).
+
 ## Open Questions
 
 None.
@@ -176,3 +187,4 @@ None.
 2026-11-08 (second session: configuration-error checks, ROCm resolution order and ROCM_PATH export, raw-chunk output forwarding; verified by reading omniprobe/omniprobe at 22c4d95 and bf_robustness-errors; exit-status section not re-read)
 - 2026-11-08 (third session): -d random section.
 - 2026-11-09: -d section rewritten for ft_dispatch-selection; verified by suite 27 on gfx950 at `bdd1bd3`.
+- 2026-12-07 (opdiag): run-status section added; verified against 2136f83/17b60b1.
