@@ -54,3 +54,14 @@
 - **Verification run**: test suite, acceptance.sh, rocprofv3 PMC and kernel-trace runs on GPU 2
 - **Criteria impact**: AC-9 added and passing
 - **Blocker or risk**: exclusive GPU lock for the long energy runs starved by the other worker's back-to-back shared holders
+
+### 2026-12-08 22:15
+
+- **Actor**: claude (Omniprobe-side worker)
+- **Planned step**: act on the rocjitsu worker's importer-gaps report (scratch/rj/demo/importer-gaps.md)
+- **Action taken**: kerneldb fbf98e7: kernels by function address (Tensile local labels and an alias at the kernel entry split kernels and lost instructions); importer: no-source-line rollup in --by line and JSON; assembly fixture; docs on blit kernels and assembly code objects
+- **Result**: rocBLAS SGEMM / hipBLASLt HGEMM GEMM kernels fully attributed (pc-profile, memory-behavior, precision); remaining unattributed are runtime blit kernels (no_match) and "?" dispatches (no_code_identity); test suite 34/34; Omniprobe MemoryAnalysis output unchanged (simple test and Pennant sedovsmall JSON)
+- **Files touched**: external/kerneldb (fbf98e7), tools/sim_import/report.cc, tests/*, docs/sim-import.md
+- **Verification run**: test_sim_import.sh, acceptance.sh, MI210 sanity
+- **Criteria impact**: none
+- **Blocker or risk**: kerneldb lazy single-kernel path (--disassemble-symbols) still stops at the first label for assembly kernels; not used by the importer

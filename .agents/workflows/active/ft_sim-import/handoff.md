@@ -13,8 +13,8 @@ kerneldb agent-free constructor: GPU-free probe on Pennant, 0 /dev/kfd opens (20
 
 ## Next Exact Step
 
-Record gate results; then move the packet to done/ after review, or extend the registry as
-rocjitsu's envelope-1 plugins (pc_profile, reuse_distance, memory_behavior.v2) land.
+Stay active (supervisor ruling) until the rocjitsu envelope plugins settle. Next: gate 3 on the
+MI210 is prepared (artifacts.md); energy needs a longer exclusive-lock window.
 
 ## Active Risks / Blockers
 
