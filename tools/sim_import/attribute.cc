@@ -196,14 +196,17 @@ void Attributor::addElf(const std::string& path, const std::string& label)
 
 void Attributor::extractFor(const std::string& target)
 {
-    if (target.empty() || extracted_targets_.count(target)) return;
-    extracted_targets_[target] = true;
+    // Keyed and labelled by processor: "gfx90a" and "gfx90a:sramecc+:xnack-" select the same code
+    // object, and one label per file keeps the views consistent.
+    const std::string proc = kernelDB::mcpuOfIsa(target);
+    if (target.empty() || extracted_targets_.count(proc)) return;
+    extracted_targets_[proc] = true;
     std::vector<std::string> isas = {kernelDB::isaOfTarget(target)};
     for (const auto& [file, fromBinary] : pending_files_) {
         std::vector<std::string> cos;
         quietStdout([&] { cos = extractCodeObjects(isas, file); });
         if (cos.empty()) {
-            notes.push_back(file + ": no " + target + " code object found");
+            notes.push_back(file + ": no " + proc + " code object found");
             continue;
         }
         for (size_t i = 0; i < cos.size(); ++i) {
@@ -216,7 +219,7 @@ void Attributor::extractFor(const std::string& target)
                 std::filesystem::remove(cos[i]);
                 if (ec) throw std::runtime_error("cannot copy " + cos[i] + " to " + dst + ": " + ec.message());
             }
-            addElf(dst, file + "[" + target + " #" + std::to_string(i) + "]");
+            addElf(dst, file + "[" + proc + " #" + std::to_string(i) + "]");
         }
     }
 }

@@ -169,6 +169,46 @@ else
     echo "SKIP [AC-2] $KDB_TEST not built"
 fi
 
+# Turn-6 items: an empty histogram, the HIP runtime's blit kernels, one name per code object.
+python3 -I - "$FIX" "$WORK" <<'PY'
+import json, sys
+fix, work = sys.argv[1], sys.argv[2]
+recs = [json.loads(l) for l in open(f"{fix}/rocjitsu.reuse_distance.jsonl")]
+for r in recs:
+    if r["record"] == "dispatch":
+        r["sites"][0]["histogram"] = []          # a site with only cold accesses
+        break
+with open(f"{work}/emptyhist.jsonl", "w") as f:
+    f.writelines(json.dumps(r) + "\n" for r in recs)
+# A blit dispatch whose image (the assembly fixture's) is not among the --co files.
+env = [json.loads(l) for l in open(f"{fix}/fixture.envelope.jsonl")]
+asm = [json.loads(l) for l in open(f"{fix}/fixture.asm.jsonl")]
+co = [r for r in asm if r["record"] == "code_object"][0]
+co["schema"] = env[0]["schema"]
+blit = {"schema": env[0]["schema"], "record": "dispatch", "dispatch_id": 7777, "kernel_name": "__amd_rocclr_fillBufferAligned",
+        "kernel_symbol": "", "code_target": "gfx90a", "code_load_bias": "0x7f0000000000", "co_hash": co["hash"],
+        "complete": True, "workgroups": 1, "workgroups_observed": 1,
+        "sites": [{"pc": "0x7f0000001400", "executions": 2, "peak": 1, "hist": [1, 0]}]}
+out = env[:-1] + [co, blit] + env[-1:]
+with open(f"{work}/blit.jsonl", "w") as f:
+    f.writelines(json.dumps(r) + "\n" for r in out)
+PY
+"$TOOL" "$WORK/emptyhist.jsonl" --co "$ECO" -t json -o "$WORK/emptyhist.json" 2>/dev/null; rc=$?
+check AC-3 "an empty histogram [] is accepted" pyassert "
+assert $rc == 0 and r['unattributed'] == {}, r['unattributed']
+assert any(x['metrics'].get('histogram') == [] for k in r['kernels'] for x in k['sites'])" "$WORK/emptyhist.json"
+"$TOOL" "$WORK/blit.jsonl" --co "$CO" -t json -o "$WORK/blit.json" 2>/dev/null; rc=$?
+check AC-2 "HIP runtime blit kernels are labelled, with their own reason" pyassert "
+assert $rc == 0
+c = [c for c in r['code_objects'] if c['status'] == 'no_match'][0]
+assert 'runtime blit' in c['label'], c
+assert r['unattributed']['runtime_blit_kernel']['sites'] == 1, r['unattributed']
+assert 'no_matching_code_object' not in r['unattributed'], r['unattributed']" "$WORK/blit.json"
+check AC-2 "one name per code object across views" pyassert '
+c = [c for c in r["code_objects"] if c["referenced"]][0]
+assert c["files"] == [r["kernels"][0]["code_object"]], (c, r["kernels"][0]["code_object"])
+assert not any("byte-identical" in n for n in r["notes"]), r["notes"]' "$WORK/pc_profile.json"
+
 # Review findings (ft_sim-import): PCs kernelDB's basic blocks do not hold,
 # code objects without DWARF, late records before their dispatch, hostile ELF.
 python3 -I - "$L2" "$WORK/branch.jsonl" <<'PY'

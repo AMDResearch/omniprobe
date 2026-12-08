@@ -134,8 +134,8 @@ columns trimmed):
   the library's code-object file. With a host binary that embeds its kernels, use `--binary`.
 - `pc-profile` on the same kernel gives execution counts per instruction, including the MFMA main
   loop. For example `v_mfma_f32_16x16x4f32 a[0:3], v0, v8, a[0:3]` at `0x20f4b4` ran 3072 times.
-- The HIP runtime's own blit kernels (`__amd_rocclr_*`) come from a code object that is not in the
-  application, and are reported as `no_matching_code_object`.
+- The HIP runtime's own blit kernels (`__amd_rocclr_*`) are built by the runtime at run time. No
+  file holds them, so they are labelled as such and counted as `runtime_blit_kernel`.
 
 ## U3: lane utilisation, branch directions and instruction counts per PC
 

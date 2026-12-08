@@ -362,7 +362,9 @@ Input readInput(const std::string& path)
                         site.kind = getStr(s, "kind");
                         for (auto& [k, v] : s.items()) {
                             if (k == "pc" || k == "kind") continue;
-                            if (v.is_number() || (v.is_array() && !v.empty() && v[0].is_number())) {
+                            const bool numeric_array = v.is_array() &&
+                                std::all_of(v.begin(), v.end(), [](const json& e) { return e.is_number(); });
+                            if (v.is_number() || numeric_array) {   // [] is a histogram with no entries
                                 if (!in.metric(k))
                                     throw std::runtime_error("site field '" + k + "' is not a declared metric");
                                 site.metrics[k] = v.is_number() ? Value{v.get<double>()} : v.get<Value>();

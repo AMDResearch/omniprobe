@@ -66,7 +66,7 @@ for k in r.kernels:
 4. **Nothing is dropped.** A site that cannot be attributed stays in its kernel, by address, and
    is counted under `unattributed` with a reason: `no_code_identity`, `image_missing`,
    `no_matching_code_object`, `ambiguous_code_object`, `no_target` (no `code_target`, no `--target`, and an
-   ELF header the importer does not recognise) or `pc_not_an_instruction`.
+   ELF header the importer does not recognise), `runtime_blit_kernel` (below) or `pc_not_an_instruction`.
 
 kernelDB runs here without an HSA agent (its `kernelDB(target, file)` constructor). Temporary
 files go to `$TMPDIR`.
@@ -119,8 +119,10 @@ read without importer changes. Older schemas (`rocjitsu.l2_miss.v1`, `memory_beh
 ## Caveats
 
 - The HIP runtime's own blit kernels (`__amd_rocclr_fillBufferAligned`, `__amd_rocclr_copyBuffer`)
-  run from a code object that is not in the application. `--binary libamdhip64.so` does not match
-  it either (tried with ROCm 7.2.3), so their sites appear under `no_matching_code_object`.
+  cannot be attributed. ROCclr compiles them at run time from OpenCL C source carried in
+  `libamdhip64.so`, which holds no AMDGPU code object (checked with ROCm 7.2.3), so no file can
+  match them. Their code object is labelled "HIP runtime blit kernels", and their sites are counted
+  as `runtime_blit_kernel`, separately from genuine `no_matching_code_object` cases.
 - Assembly code objects (Tensile, hipBLASLt) have no DWARF. Their sites are attributed per
   instruction; `--by line` sums them into a single "no source line" row.
 

@@ -421,6 +421,7 @@ class SimCodeObject:
     files: list[str] = field(default_factory=list)
     referenced: bool = True
     nonexec_bytes_differing: int = 0
+    label: str = ""   # e.g. "HIP runtime blit kernels (...)" for a no_match that cannot match
 
 
 @dataclass
@@ -431,7 +432,8 @@ class SimSite:
     "elf_vaddr"``), or the device address when the dispatch carried no code
     identity (``"absolute"``). ``attribution`` is ``ok`` or the reason it is not:
     ``no_code_identity``, ``image_missing``, ``no_matching_code_object``,
-    ``ambiguous_code_object``, ``pc_not_an_instruction``. ``isa`` and
+    ``ambiguous_code_object``, ``no_target``, ``runtime_blit_kernel`` (the HIP
+    runtime's own copy/fill kernels, which no file holds), ``pc_not_an_instruction``. ``isa`` and
     ``disassembly`` are set whenever the PC was found; ``source_file``/``line``
     only when the code object has DWARF for it.
     """

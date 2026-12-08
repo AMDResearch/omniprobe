@@ -444,7 +444,8 @@ class Omniprobe:
                      for m in data.get("metrics", [])],
             code_objects=[SimCodeObject(hash=c["hash"], size=c.get("size", 0), status=c["status"],
                                         files=c.get("files", []), referenced=c.get("referenced", True),
-                                        nonexec_bytes_differing=c.get("nonexec_bytes_differing", 0))
+                                        nonexec_bytes_differing=c.get("nonexec_bytes_differing", 0),
+                                        label=c.get("label", ""))
                           for c in data.get("code_objects", [])],
             kernels=kernels, unattributed=data.get("unattributed", {}),
             warnings=inp.get("warnings", []), notes=data.get("notes", []),

@@ -108,6 +108,10 @@ const char* statusName(Attributor::Match::Status s)
     return "?";
 }
 
+// The HIP runtime's copy/fill kernels. ROCclr compiles them from OpenCL C source it carries
+// (libamdhip64 contains the source and no AMDGPU code object), so no file can match them.
+bool isRuntimeBlit(const std::string& kernel) { return kernel.rfind("__amd_rocclr_", 0) == 0; }
+
 std::string normKernel(std::string n)
 {
     if (n.rfind("void ", 0) == 0) n = n.substr(5);
@@ -174,6 +178,7 @@ json buildReport(const Input& in, Attributor& attr, const Options& opt)
         op = loadOmniprobe(opt.omniprobe_json, op_records);
     }
     std::set<std::string> referenced;
+    std::set<std::string> blit_hashes;   // code objects that ran the HIP runtime's own kernels
 
     for (const auto& d : in.dispatches) {
         if (kre && !std::regex_search(d.kernel_name, *kre)) continue;
@@ -193,8 +198,10 @@ json buildReport(const Input& in, Attributor& attr, const Options& opt)
                                                                 : "co_hash:" + d.co_hash;
             if (m->status != Attributor::Match::Matched)
                 reason = m->status == Attributor::Match::NoImage ? "image_missing"
-                         : m->status == Attributor::Match::NoMatch ? "no_matching_code_object"
-                                                                   : "ambiguous_code_object";
+                         : m->status == Attributor::Match::NoMatch
+                             ? (isRuntimeBlit(d.kernel_name) ? "runtime_blit_kernel" : "no_matching_code_object")
+                             : "ambiguous_code_object";
+            if (isRuntimeBlit(d.kernel_name)) blit_hashes.insert(d.co_hash);
         }
         KernelAgg& k = kernels[d.kernel_name + '\x1f' + identity];
         if (k.kernel.empty()) {
@@ -264,6 +271,8 @@ json buildReport(const Input& in, Attributor& attr, const Options& opt)
         if (referenced.count(h)) {
             const auto& m = attr.match(h, img == in.images.end() ? nullptr : &img->second, "");
             j["status"] = statusName(m.status);
+            if (m.status == Attributor::Match::NoMatch && blit_hashes.count(h))
+                j["label"] = "HIP runtime blit kernels (ROCclr builds them at run time; no file holds them)";
             j["files"] = m.files;
             if (m.status == Attributor::Match::Matched) j["nonexec_bytes_differing"] = m.nonexec_bytes_differing;
         } else {
@@ -496,8 +505,9 @@ void writeText(const json& r, const Options& opt, std::FILE* out)
         std::string st = c["status"];
         std::string files;
         for (const auto& f : c.value("files", json::array())) files += (files.empty() ? "" : ", ") + f.get<std::string>();
-        fprintf(out, "code object %s: %s%s%s\n", c["hash"].get<std::string>().c_str(), st.c_str(),
-                files.empty() ? "" : " -> ", files.c_str());
+        fprintf(out, "code object %s: %s%s%s%s\n", c["hash"].get<std::string>().c_str(), st.c_str(),
+                files.empty() ? "" : " -> ", files.c_str(),
+                c.contains("label") ? (" (" + c["label"].get<std::string>() + ")").c_str() : "");
     }
     for (const auto& w : in["warnings"]) fprintf(out, "warning: %s\n", w.get<std::string>().c_str());
     for (const auto& n : r["notes"]) fprintf(out, "note: %s\n", n.get<std::string>().c_str());
