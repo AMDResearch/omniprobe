@@ -5,20 +5,76 @@ record per-instruction (per-PC) data that neither Omniprobe's instrumentation no
 can provide. `omniprobe-sim-import` ([sim-import.md](sim-import.md)) attributes that data to ISA
 instructions and source lines. Neither step needs a GPU.
 
-This page gives one recipe per use case. Each recipe has the rocjitsu config snippet, the import
-command, and an excerpt of real output. The output excerpts come from prototype runs on an MI210
-host (gfx90a) in December 2026; the scope is Pennant (a Lagrangian hydrodynamics mini-app) and
-rocBLAS/hipBLASLt GEMMs.
+One Omniprobe command runs both steps (next section). The rest of this page gives one recipe per use
+case. Each recipe has the command, the rocjitsu config snippet for running by hand, and an excerpt
+of real output. The output excerpts come from prototype runs on an MI210 host (gfx90a) in December
+2026; the scope is Pennant (a Lagrangian hydrodynamics mini-app), rocBLAS/hipBLASLt GEMMs and a
+rocSOLVER LU kernel.
 
 > **Status.** The plugins used here exist only on the local prototype branch `rjop/hybrid-l2` of
 > rocjitsu, which has not been published. `l2-miss` also exists on the `L2_augmentation` branch. The
 > file format is specified in [simulator-results-envelope.md](simulator-results-envelope.md).
 
-## Common setup
+## The one-command path: `omniprobe --simulator rocjitsu`
 
-Start from the simulator config of the target, for example `configs/gfx90a_mi210_kmd.json` (the
-MI210; it is the only shipped config with `cache_geometry_from_config: true`, which gives the real
-8 MiB, 16-way L2). Then add a `plugins` section and, for every plugin except `l2-miss`, a file sink:
+```bash
+export ROCJITSU_ROOT=/path/to/rocjitsu/build          # or --rocjitsu /path/to/tools/rocjitsu/rocjitsu
+omniprobe --simulator rocjitsu --sim-plugins l2-miss --sim-by line -- ./app args
+omniprobe --simulator rocjitsu --sim-plugins l2-miss,pc-profile -t json -o sim.json -- ./app args
+```
+
+This one command does what the manual steps below do:
+
+1. It finds the simulator (`--rocjitsu`, `$ROCJITSU`, `$ROCJITSU_ROOT/tools/rocjitsu/rocjitsu`, PATH).
+2. It finds the MI210 config (`configs/gfx90a_mi210_kmd.json` of the rocjitsu source tree the build
+   came from; override with `--sim-config` or `$ROCJITSU_CONFIG`).
+3. It writes one config per plugin and runs the application once per plugin, in local mode, with
+   `ROCR_VISIBLE_DEVICES=0`.
+4. It imports each plugin's output with `omniprobe-sim-import` and prints the report, or with
+   `-t json -o FILE` writes one JSON document (`omniprobe.simulate.v1`).
+
+Nothing touches a GPU, and the application is not instrumented.
+
+| Option | Meaning |
+|---|---|
+| `--sim-plugins LIST` | `l2-miss` (default), `pc-profile`, `memory-behavior`, `precision`, `reuse-distance`. Several plugins mean one run each, because instruction-hooking plugins change the L2 traffic the others see. |
+| `--sim-kernel REGEX` | `pc-profile` and `reuse-distance` observe only matching kernels; for the other plugins it filters the report. |
+| `--sim-every N` | Observe every N-th dispatch of each kernel (`pc-profile`, `reuse-distance`). Refused for plugins that cannot. |
+| `--sim-threads N` | Host threads for the simulator (`--cpu-thread-budget`). |
+| `--sim-binary FILE`, `--sim-co FILE` | More code-object sources: libraries such as `librocsolver.so`, `.co`/`.hsaco` files. The application itself is always included. |
+| `--compare-with FILE` | Omniprobe MemoryAnalysis JSON of the same program, for `reuse_captured` (U1). |
+| `--sim-by pc\|line`, `--sim-top N`, `--sim-rank-by METRIC` | The text report's rows, length and order. |
+| `--sim-output-dir DIR` | Where the generated configs, plugin output, simulator logs and JSON reports go (default `./omniprobe-sim-<time>`). The application's own output is in `DIR/<plugin>/simulator.log`. |
+
+From Python, `Omniprobe().simulate("./app args", plugins=["l2-miss"])` does the same and returns
+a `SimulationResult`; `result.report("l2-miss")` gives the imported report.
+
+The front end refuses requests the simulator cannot answer, before anything runs, and says why:
+
+- timing and its synonyms (`timing`, `cycles`, `latency`, `stalls`, `bandwidth`, `throughput`);
+- `occupancy`, LDS bank conflicts, TLB/MALL/instruction cache;
+- `l2-miss` or `reuse-distance` with `--sim-hybrid`.
+
+The list of what not to use the simulator for is at the end of this page.
+
+General points:
+
+- **`ROCR_VISIBLE_DEVICES`.** Under rocjitsu it selects *simulated* devices, and the simulated MI210 is
+  device 0. A value such as `2,3` (meant for real GPUs) hides it and the application fails. The front
+  end sets it for you; set it yourself when running rocjitsu by hand.
+- **One plugin per run where counts matter.** Plugins that hook every instruction
+  (`pc-profile`, `memory-behavior`, `precision`) turn off the simulator's fast paths and change how
+  uncached traffic reaches the L2.
+- **Cost.** Simulation is slow: Pennant `sedovflat` (480×540 mesh, 200 cycles, 892 dispatches) takes
+  about 11 minutes on 24 host threads, against 62 ms of hydro time on the MI210. Use small inputs.
+- **Build with `-g`** for source lines. Without DWARF (assembly libraries), every result is still
+  reported per instruction.
+
+### By hand: rocjitsu, then `omniprobe-sim-import`
+
+Start from the simulator config of the target, for example `configs/gfx90a_mi210_kmd.json`. It is the
+only shipped config with `cache_geometry_from_config: true`, which gives the MI210's real 8 MiB,
+16-way L2. Add a `plugins` section and, for every plugin except `l2-miss`, a file sink:
 
 ```json
 {
@@ -28,28 +84,18 @@ MI210; it is the only shipped config with `cache_geometry_from_config: true`, wh
 }
 ```
 
-Then run the application under the simulator, and import its output:
+The sink directory must exist: rocjitsu does not create it, and if it cannot open the sink it writes
+the records to stderr instead. Then run the application and import its output:
 
 ```bash
-ROCR_VISIBLE_DEVICES=0 rocjitsu --config app.json --daemon -- ./app args   # writes sinks/<plugin>.log
+mkdir -p /path/to/out/sinks
+ROCR_VISIBLE_DEVICES=0 rocjitsu --config app.json -- ./app args              # writes sinks/<plugin>.log
 omniprobe-sim-import sinks/pc-profile.log --binary ./app                    # text, one row per PC
 omniprobe-sim-import sinks/pc-profile.log --binary ./app --by line          # one row per source line
 omniprobe-sim-import sinks/pc-profile.log --binary ./app -t json -o r.json  # for scripts and IntelliKit
 ```
 
-- **`ROCR_VISIBLE_DEVICES`.** Under rocjitsu it selects *simulated* devices. The simulated MI210 is
-  device 0, so a value such as `2,3` hides it and the application fails.
-- **File sinks.** With `--daemon` the sink files are written. In local mode (no `--daemon`), the
-  prototype runs printed the records on stdout instead; `grep '^{"schema"'` extracts them. Why this
-  happens was not investigated.
-- **One plugin per run where counts matter.** Plugins that hook every instruction
-  (`pc-profile`, `memory-behavior`, `precision`) turn off the simulator's fast paths and change how
-  uncached traffic reaches the L2. Do not combine them with `l2-miss` in a run whose L2 numbers you
-  will use.
-- **Cost.** Simulation is slow: Pennant `sedovflat` (480×540 mesh, 200 cycles, 892 dispatches) takes
-  about 11 minutes on 24 host threads, against 62 ms of hydro time on the MI210. Use small inputs.
-- **Build with `-g`** for source lines. Without DWARF (assembly libraries), every result is still
-  reported per instruction.
+The recipes below give both forms.
 
 ## U1: L2 misses per source line, and how much reuse the L2 captures
 
@@ -61,6 +107,8 @@ The question: which source lines cause the L2 misses, and could the L2 do better
 ```
 
 ```bash
+omniprobe --simulator rocjitsu --sim-plugins l2-miss --sim-by line [--compare-with op-ma.json] -- ./app args
+# by hand:
 omniprobe-sim-import app.l2miss.jsonl --binary ./app --by line
 # with Omniprobe's MemoryAnalysis of the same program and input, run on real hardware:
 omniprobe -i -a MemoryAnalysis -t json -o op-ma.json -- ./app_instrumented args
@@ -113,6 +161,9 @@ source lines.
 ```
 
 ```bash
+omniprobe --simulator rocjitsu --sim-plugins memory-behavior,pc-profile --sim-kernel Cijk \
+    --sim-co /opt/rocm/lib/rocblas/library/TensileLibrary_Type_SS_Contraction_l_Ailk_Bljk_Cijk_Dijk_CU104_gfx90a.co -- ./sgemm_driver   # any program calling rocblas_sgemm
+# by hand:
 omniprobe-sim-import sinks/memory-behavior.log --co \
   /opt/rocm/lib/rocblas/library/TensileLibrary_Type_SS_Contraction_l_Ailk_Bljk_Cijk_Dijk_CU104_gfx90a.co \
   --kernel Cijk --top 6
@@ -144,6 +195,8 @@ columns trimmed):
 ```
 
 ```bash
+omniprobe --simulator rocjitsu --sim-plugins pc-profile --sim-by line -- ./app args
+# by hand:
 omniprobe-sim-import sinks/pc-profile.log --binary ./app --by line
 ```
 
@@ -171,18 +224,38 @@ Real output, Pennant `sedovflat` (kernel totals):
 Omniprobe's instrumentation runs before register allocation, so it cannot see spills. `pc-profile`
 counts the bytes each instruction moves to and from scratch (private) memory.
 
-```json
-"plugins": { "pc-profile": {} }
-```
-
 ```bash
-omniprobe-sim-import sinks/pc-profile.log --binary ./app --rank-by scratch_store_bytes --top 10
+omniprobe --simulator rocjitsu --sim-plugins pc-profile --sim-kernel getf2_npvt_small \
+    --sim-binary /opt/rocm/lib/librocsolver.so --sim-by line --sim-rank-by scratch_store_bytes --sim-top 4 \
+    -- ./getrf 20
+# by hand: "plugins": { "pc-profile": { "kernel": "getf2_npvt_small" } }, then
+omniprobe-sim-import sinks/pc-profile.log --binary /opt/rocm/lib/librocsolver.so --by line --rank-by scratch_store_bytes
 ```
 
-In the prototype runs (Pennant, rocBLAS SGEMM, hipBLASLt HGEMM), `scratch_load_bytes` and
-`scratch_store_bytes` were 0 in every kernel: none of them spills. A kernel that spills shows its
-spill and fill instructions (`scratch_store_*`, `scratch_load_*`, or `buffer_*` against the scratch
-descriptor) at the top of this ranking.
+Real output: rocSOLVER's `getf2_npvt_small_kernel<20,float>`, reached through the public API
+`rocsolver_sgetrf_npvt` on a 20×20 matrix. The driver `getrf` checks L·U = A on the host (`n=20 status=0
+max_rel_err=2.07e-07 OK` under the simulator). The code object declares 363 VGPR spills and 2,112 B of
+private segment. Run with the command above in 0.7 s of simulation plus 1m50s of import (librocsolver
+holds many code objects to match):
+
+```text
+--- rocsolver::v33200::getf2_npvt_small_kernel<20,float,int,int,float*>: 1 dispatch(es),
+    scratch_store_bytes 209704, executions 8072, active_lanes 102796, wave_lanes 516608, ...
+  code object: /opt/rocm/lib/librocsolver.so[gfx90a #28]
+  #  source                                       scratch_store_bytes  executions  active_lanes  wave_lanes
+  1  amd_device_functions.h:691                   166864               5153        65336         329792
+  2  roclapack_getf2_specialized_kernels.hpp:0    42440                1187        19926         75968
+  3  roclapack_getf2_specialized_kernels.hpp:178  160                  120         2400          7680
+  4  rocblas_utility.hpp:0                        80                   1           20            64
+```
+
+- The kernel stores 209,704 B to scratch and loads 35,040 B back (`scratch_load_bytes`; rank by it
+  to see the fills).
+- 80% of the stores come from one inlined device function (`amd_device_functions.h:691`).
+  Line 0 is compiler-generated code with no source line.
+- Each spill instruction moves 80 B: 20 active lanes × 4 B. The kernel runs one wave64 with
+  20 active lanes, so lane use is 20% (`active_lanes / wave_lanes`).
+- The prototype's other runs (Pennant, rocBLAS SGEMM, hipBLASLt HGEMM) had no scratch traffic at all.
 
 ## U5: reuse distance, working set, and L2 geometry sweeps
 
@@ -191,6 +264,8 @@ descriptor) at the top of this ranking.
 ```
 
 ```bash
+omniprobe --simulator rocjitsu --sim-plugins reuse-distance --sim-kernel gpuMain3 --sim-by line -- ./app args
+# by hand:
 omniprobe-sim-import sinks/reuse-distance.log --binary ./app --by line
 # measured misses for several L2 geometries, next to the LRU prediction from reuse distances:
 rocjitsu-l2-geometry-sweep.py --rocjitsu build/tools/rocjitsu/rocjitsu \

@@ -9,7 +9,9 @@ This gives Omniprobe-style reports for things instrumentation cannot measure, su
 per instruction (`l2-miss` plugin). It also covers kernels Omniprobe cannot instrument (assembly
 and library kernels): those are reported by PC and instruction even without debug information.
 
-For worked recipes per use case (L2 misses per line, library kernels, lane use, spills, reuse
+Most users do not call the importer directly: `omniprobe --simulator rocjitsu --sim-plugins ... -- app`
+runs the application under the simulator and imports in one step (see
+[rocjitsu-workflows.md](rocjitsu-workflows.md)). For worked recipes per use case (L2 misses per line, library kernels, lane use, spills, reuse
 distance) and what not to use the simulator for, see [rocjitsu-workflows.md](rocjitsu-workflows.md).
 
 ## Usage

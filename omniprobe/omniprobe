@@ -1001,6 +1001,8 @@ def add_simulator_group(parser):
                           "\tand reuse_captured per source line to the l2-miss report")
     sim.add_argument("--sim-by", choices=["pc", "line"], dest="sim_by", default="pc",
                      help="\tText report: one row per instruction (default) or per source line")
+    sim.add_argument("--sim-rank-by", metavar="METRIC", dest="sim_rank_by", default=None,
+                     help="\tOrder the report by this metric (e.g. scratch_store_bytes)")
     sim.add_argument("--sim-top", metavar="N", dest="sim_top", type=positive_int, default=20,
                      help="\tRows per kernel in the text report (default 20)")
 
@@ -1062,6 +1064,8 @@ def run_simulator(parms):
                 entry["import_error"] = proc.stderr.strip().splitlines()[-1:] or ["?"]
             combined["runs"].append(entry)
         else:
+            if parms.sim_rank_by:
+                argv += ["--rank-by", parms.sim_rank_by]
             proc = subprocess.run(argv + ["--by", parms.sim_by, "--top", str(parms.sim_top)],
                                   stdout=sys.stdout, stderr=subprocess.PIPE, text=True)
         if proc.returncode != 0:
