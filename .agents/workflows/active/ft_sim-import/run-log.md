@@ -65,3 +65,14 @@
 - **Verification run**: test_sim_import.sh, acceptance.sh, MI210 sanity
 - **Criteria impact**: none
 - **Blocker or risk**: kerneldb lazy single-kernel path (--disassemble-symbols) still stops at the first label for assembly kernels; not used by the importer
+
+### 2026-12-08 22:45
+
+- **Actor**: claude (Omniprobe-side worker)
+- **Planned step**: supervisor turn 5 (CPU only): kernelDB lazy path for assembly kernels; user walkthrough; gate commands
+- **Action taken**: kerneldb 0f2408a (lazy loads disassemble the function's address range, function starts cached, kernelDB(target), test/kdb_offline_test); docs/rocjitsu-workflows.md (U1-U5 recipes with real output, do-not-use list); exact gate commands and scripts in artifacts.md
+- **Result**: kdb_offline_test passes eager and lazy (lazy failed before the fix); kernelDB lazy output for 1058 kernels (Pennant + 4 Omniprobe test binaries) identical to fbf98e7 at the same speed (165 s); test_sim_import.sh 35/35; acceptance 7 PASS 2 WEAK. Omniprobe GPU runs not repeated (no GPU this turn): the offline kernelDB dump is the equivalence check
+- **Files touched**: external/kerneldb, tests/test_sim_import.sh, docs/rocjitsu-workflows.md, docs/sim-import.md, this packet
+- **Verification run**: as above
+- **Criteria impact**: none; scope amended (docs/rocjitsu-workflows.md)
+- **Blocker or risk**: kernelDB class layout changed (new members): consumers must rebuild with it (Omniprobe builds it in-tree)

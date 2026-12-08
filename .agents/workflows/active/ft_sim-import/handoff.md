@@ -30,3 +30,5 @@ MI210 is prepared (artifacts.md); energy needs a longer exclusive-lock window.
 ## Proposed Spec Changes
 
 ## Scope Amendments
+
+- 2026-12-08: added docs/rocjitsu-workflows.md (supervisor request: worked recipes U1-U5).

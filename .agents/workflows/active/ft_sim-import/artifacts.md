@@ -80,3 +80,25 @@ by host init): 235.7 J -> 234.3 J median, ranges overlap: not resolved. Longer r
 cycles, tstop raised), only 2 pairs completed before the exclusive lock was starved by another
 worker's back-to-back shared holders: energy 359.8/358.3 J -> 358.0/354.0 J (about -0.5 to -1.2%),
 hydro 3.81/3.86 s -> 3.73/3.71 s (-2.6%). Indicative only (n=2).
+
+## Exact commands (gates 0-3), radha1, 2026-12-08
+
+Environment: `source scratch/op/env-op.sh` (ROCm 7.2.3, GCC-13 workaround, libdwarf path); `S=/home/rvanoo/rjop/scratch/op`.
+Deck: Pennant `test/sedovflat/sedovflat.pnt` with `cstop 200` (gate 3 energy: `cstop 10000`, and `tstop 100.0` + `cstop 15000`).
+Binaries: `$S/pennant-op/pennant` (Pennant with `-DPENNANT_OMNIPROBE_PLUGIN=.../libAMDGCNSubmitAddressMessages-rocm.so`;
+rocjitsu and rocprofv3 run its original kernels), `$S/pennant-base/pennant` and `$S/pennant-mod/pennant` (gate 3, no plugin,
+same compiler and flags: `cmake -DCMAKE_BUILD_TYPE=Release -DPENNANT_USE_MPI=OFF -DPENNANT_ARCH_GFX90A=ON`).
+
+- Simulator (gates 1-3): `gate-sim-run.sh CSTOP BUDGET TAG` (this directory; `PENNANT_BIN=` selects the binary). It runs
+  `rocjitsu --config rj-config.json [--cpu-thread-budget N] -- pennant sedovflat.pnt` with `ROCR_VISIBLE_DEVICES=0`,
+  config = rocjitsu f3de42881b `configs/gfx90a_mi210_kmd.json` + `"plugins": {"l2-miss": {"out": ".../l2miss.jsonl"}}`.
+  Gate 1 = `200 default g1-b24`; gate 2 adds `200 32`, `200 16`, `200 4`; gate 3 = `PENNANT_BIN=$S/pennant-mod/pennant 200 default g3-mod-b24`.
+- Import: `omniprobe-sim-import TAG/l2miss.jsonl --binary <binary> -t json -o TAG/import.json`.
+- Omniprobe on the MI210 (gate 1): `ROCR_VISIBLE_DEVICES=2,3 flock -s /tmp/gpu-measure.lock omniprobe -i -a MemoryAnalysis -t json -o op-ma.json -- $S/pennant-op/pennant sedovflat.pnt`.
+- Gate 1 / 2 tables: `gates.py gate1 g1-b24/import.json op-ma.json`; `gates.py gate2 b24=g1-b24/import.json b32=g2-b32/import.json b16=g2-b16/import.json b4=g2-b4/import.json`.
+  Combined view: `omniprobe-sim-import g1-b24/l2miss.jsonl --binary $S/pennant-op/pennant --omniprobe-json op-ma.json --by line`.
+- Gate 0 and gate 3 counters: `ROCR_VISIBLE_DEVICES=2 flock -s /tmp/gpu-measure.lock rocprofv3 --pmc TCC_MISS_sum TCC_HIT_sum TCC_EA_RDREQ_sum TCC_EA_WRREQ_sum --kernel-include-regex gpuMain -d pmc-VARIANT -o run -f csv -- <binary> sedovflat.pnt`;
+  `pmcsum.py pmc-base/run_counter_collection.csv pmc-mod/run_counter_collection.csv`.
+- Gate 3 kernel time: for i in 1..5, for v in base mod: `flock -x /tmp/gpu-measure.lock rocprofv3 --kernel-trace --kernel-include-regex gpuMain -d kt-$v-$i -o run -f csv -- $S/pennant-$v/pennant sedovflat.pnt`; `ktsum.py`.
+- Gate 3 energy: `flock -x /tmp/gpu-measure.lock gate3-energy-run.sh VARIANT I` (rocm-smi energy counter of GPU 2 before and after one native run).
+- Gate 3 correctness: base vs mod with `writexy 1`, `cstop 200`, decks sedovsmall, leblanc, nohpoly, sedovflat; `cmp` of `.xy .ze .zp .zr` and of the energy lines.

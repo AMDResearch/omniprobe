@@ -20,6 +20,7 @@ omniprobe/api/
 CMakeLists.txt
 docs/simulator-results-envelope.md
 docs/sim-import.md
+docs/rocjitsu-workflows.md          # amended 2026-12-08 — supervisor: user-facing walkthrough per use case
 external/kerneldb
 ```
 
