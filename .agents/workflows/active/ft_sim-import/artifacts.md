@@ -120,7 +120,7 @@ they measure the host/setup phase (mesh generation, allocation, copies: about 4.
 
 - Hydro-phase energy -2.8% (median); the interquartile ranges are disjoint, the full ranges are not: two mod runs
   (batch 1, runs 2 and 3) took 8.85 s and 9.05 s instead of ~8.46 s, a host-side delay (their hydro time was normal).
-- Hydro time -3.2% (median; ranges disjoint).
+- Hydro time -3.2% (median); the ranges overlap slightly (slowest mod 3.748 s, fastest base 3.735 s).
 - The GPU draws ~41 W during the hydro phase, close to idle: Pennant's kernels are short (25-105 us) and mostly
   launch-bound. The energy saving is the time saving at constant power; no per-kernel energy is obtainable from the
   counter (it updates per run, not per kernel).
