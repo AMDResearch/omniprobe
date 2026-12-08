@@ -66,7 +66,7 @@
 - **Criteria impact**: none
 - **Blocker or risk**: kerneldb lazy single-kernel path (--disassemble-symbols) still stops at the first label for assembly kernels; not used by the importer
 
-### 2026-12-08 22:45
+### 2026-12-08 22:30
 
 - **Actor**: claude (Omniprobe-side worker)
 - **Planned step**: supervisor turn 5 (CPU only): kernelDB lazy path for assembly kernels; user walkthrough; gate commands
