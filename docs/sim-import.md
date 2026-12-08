@@ -115,6 +115,12 @@ read without importer changes. Older schemas (`rocjitsu.l2_miss.v1`, `memory_beh
 
 ## Caveats
 
+- The HIP runtime's own blit kernels (`__amd_rocclr_fillBufferAligned`, `__amd_rocclr_copyBuffer`)
+  run from a code object that is not in the application. `--binary libamdhip64.so` does not match
+  it either (tried with ROCm 7.2.3), so their sites appear under `no_matching_code_object`.
+- Assembly code objects (Tensile, hipBLASLt) have no DWARF. Their sites are attributed per
+  instruction; `--by line` sums them into a single "no source line" row.
+
 - The simulator is functional, not timed. Its numbers are counts (misses, executions, bytes),
   not time.
 - For `l2-miss`, read the plugin's own caveats (rocjitsu `docs/plugins.md`). In particular, the

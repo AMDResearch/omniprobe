@@ -321,6 +321,9 @@ json buildReport(const Input& in, Attributor& attr, const Options& opt)
         struct LineAgg { std::string file; uint32_t line; std::vector<std::string> pcs; std::set<std::string> kinds;
                          std::map<std::string, Value> metrics; std::set<int> groups; };
         std::map<std::pair<std::string, uint32_t>, LineAgg> lines;
+        // Sites with no source line (no DWARF, or not attributed): one rollup, so --by line loses nothing.
+        std::map<std::string, Value> noline_metrics;
+        uint64_t noline_sites = 0;
         for (auto* s : sorder) {
             json j = {{"pc", hex(s->pc)}, {"pc_is", s->pc_is}, {"kind", s->kind}, {"attribution", s->attribution}};
             if (s->instr) {
@@ -339,6 +342,10 @@ json buildReport(const Input& in, Attributor& attr, const Options& opt)
                     for (const auto& [n, v] : s->metrics) combine(in.metric(n)->agg, l.metrics[n], v);
                     if (s->group > 0) l.groups.insert(s->group);
                 }
+            }
+            if (!s->instr || s->instr->source_file.empty()) {
+                ++noline_sites;
+                for (const auto& [n, v] : s->metrics) combine(in.metric(n)->agg, noline_metrics[n], v);
             }
             j["metrics"] = metricsJson(s->metrics);
             if (!s->attrs.empty()) j["attrs"] = s->attrs;
@@ -408,7 +415,8 @@ json buildReport(const Input& in, Attributor& attr, const Options& opt)
                    {"code_target", k->code_target}, {"dispatches", k->dispatch_ids.size()},
                    {"dispatch_ids", k->dispatch_ids}, {"incomplete_dispatches", k->incomplete},
                    {"workgroups", k->workgroups}, {"workgroups_observed", k->workgroups_observed},
-                   {"totals", metricsJson(ktotals[k])}, {"sites", sites}, {"lines", ljson}, {"groups", groups}};
+                   {"totals", metricsJson(ktotals[k])}, {"sites", sites}, {"lines", ljson}, {"groups", groups},
+                   {"without_source_line", {{"sites", noline_sites}, {"metrics", metricsJson(noline_metrics)}}}};
         if (!opt.omniprobe_json.empty()) kj["omniprobe"] = opsum;
         kout.push_back(kj);
     }
@@ -529,6 +537,14 @@ void writeText(const json& r, const Options& opt, std::FILE* out)
                 for (const auto& x : l["pcs"]) pcs += (pcs.empty() ? "" : ",") + x.get<std::string>();
                 for (const auto& x : l["groups"]) grp += (grp.empty() ? "G" : ",G") + std::to_string(x.get<int>());
                 row.insert(row.end(), {kinds, pcs, grp.empty() ? "-" : grp});
+                rows.push_back(row);
+            }
+            const json& nl = k["without_source_line"];
+            if (nl["sites"].get<uint64_t>() > 0) {
+                std::vector<std::string> row = {"-", "(no source line: " + fmtNum(nl["sites"]) + " sites, see --by pc)"};
+                for (const auto& c : cols) row.push_back(fmtNum(nl["metrics"].value(c, json())));
+                if (cmp) row.insert(row.end(), {"-", "-"});
+                row.insert(row.end(), {"-", "-", "-"});
                 rows.push_back(row);
             }
         } else {

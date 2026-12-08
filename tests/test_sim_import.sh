@@ -147,6 +147,20 @@ check AC-3 "memory_behavior.v2: lines_touched vs lines_ideal of the strided load
 s = {x["pc"]: x for k in r["kernels"] for x in k["sites"]}["0x1ecc"]
 assert s["metrics"]["lines_touched"] == 65536 and s["metrics"]["lines_ideal"] == 2048, s' "$WORK/memory_behavior.json"
 
+# Assembly kernel with local labels (asm_labels.s), as in Tensile code objects: llvm-objdump
+# names the kernel's first address after a local alias and prints a "<label>:" line inside
+# the kernel. No DWARF, so --by line must show the sites as one "no source line" row.
+"$TOOL" "$FIX/fixture.asm.jsonl" --co "$FIX/asm_labels_gfx90a.hsaco" -t json -o "$WORK/asm.json" 2>/dev/null; rc=$?
+check AC-2 "assembly kernel: instructions after local labels are attributed to the kernel" pyassert "
+assert $rc == 0 and r['unattributed'] == {}, r['unattributed']
+s = {x['pc']: x for k in r['kernels'] for x in k['sites']}
+assert all(x['kernel_db_name'] == 'asm_kernel' for x in s.values()), [x['kernel_db_name'] for x in s.values()]
+assert s['0x1400']['isa'] == 's_mov_b32' and s['0x140c']['isa'] == 's_cbranch_scc0' and s['0x1414']['isa'] == 's_endpgm', s
+k = r['kernels'][0]
+assert k['lines'] == [] and k['without_source_line'] == {'sites': 6, 'metrics': {'executions': 15}}, k['without_source_line']" "$WORK/asm.json"
+"$TOOL" "$FIX/fixture.asm.jsonl" --co "$FIX/asm_labels_gfx90a.hsaco" --by line > "$WORK/asm-line.txt" 2>/dev/null
+check AC-2 "--by line without DWARF shows a no-source-line row" grep -qE '\(no source line: 6 sites, see --by pc\) +15' "$WORK/asm-line.txt"
+
 # Review findings (ft_sim-import): PCs kernelDB's basic blocks do not hold,
 # code objects without DWARF, late records before their dispatch, hostile ELF.
 python3 -I - "$L2" "$WORK/branch.jsonl" <<'PY'
