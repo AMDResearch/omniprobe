@@ -161,6 +161,14 @@ assert k['lines'] == [] and k['without_source_line'] == {'sites': 6, 'metrics': 
 "$TOOL" "$FIX/fixture.asm.jsonl" --co "$FIX/asm_labels_gfx90a.hsaco" --by line > "$WORK/asm-line.txt" 2>/dev/null
 check AC-2 "--by line without DWARF shows a no-source-line row" grep -qE '\(no source line: 6 sites, see --by pc\) +15' "$WORK/asm-line.txt"
 
+KDB_TEST="${BUILD_DIR}/external/kerneldb/kdb_offline_test"
+if [ -x "$KDB_TEST" ]; then
+    check AC-2 "kernelDB without a GPU: assembly kernel with labels, eager and lazy" \
+        env LD_LIBRARY_PATH="${BUILD_DIR}/lib:${LD_LIBRARY_PATH:-}" "$KDB_TEST" "${REPO_ROOT}/external/kerneldb/test/asm_labels_gfx90a.hsaco"
+else
+    echo "SKIP [AC-2] $KDB_TEST not built"
+fi
+
 # Review findings (ft_sim-import): PCs kernelDB's basic blocks do not hold,
 # code objects without DWARF, late records before their dispatch, hostile ELF.
 python3 -I - "$L2" "$WORK/branch.jsonl" <<'PY'
