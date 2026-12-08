@@ -1026,6 +1026,8 @@ def run_simulator(parms):
     except sim.SimulatorError as e:
         fatal("simulator", str(e))
     print(f"omniprobe: simulator {rocjitsu}\nomniprobe: config {config}\nomniprobe: output in {outdir}")
+    if parms.compare_with and "l2-miss" not in plugins:
+        notes.append("--compare-with applies to l2-miss only; ignored")
     for n in notes:
         print(f"omniprobe: note: {n}")
     binaries = sim.default_binaries(app) + list(parms.sim_binaries)

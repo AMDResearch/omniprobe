@@ -87,3 +87,14 @@
 - **Verification run**: as above
 - **Criteria impact**: none
 - **Blocker or risk**: none
+
+### 2026-12-09 00:30
+
+- **Actor**: claude (Omniprobe-side worker), node radha5
+- **Planned step**: supervisor turn 7: one-command integration (omniprobe --simulator rocjitsu), tests, U4 doc example
+- **Action taken**: omniprobe/api/simulator.py (locate rocjitsu and config, refusals, per-plugin config and run, local mode with ROCR_VISIBLE_DEVICES=0, JSONL collection with a stderr fallback), CLI group "Simulator (rocjitsu)" in omniprobe/omniprobe, Omniprobe.simulate(); importer accepts code_load_bias 0 with a co_hash (inverted hybrid); docs lead with the one-command path; U4 with rocSOLVER getf2_npvt_small_kernel<20,float> produced by the new command
+- **Result**: tests/test_simulator.py 15 GPU-free tests; test_sim_import.sh 41/41 with ROCJITSU set (end-to-end l2-miss + pc-profile on fixture_app, run with ROCR_VISIBLE_DEVICES=2,3 in the caller's environment); test_python_api / test_run_status_api OK; instrumented MemoryAnalysis output unchanged; acceptance 8 PASS 2 WEAK
+- **Files touched**: omniprobe/omniprobe, omniprobe/api/*, tools/sim_import/reader.cc, tests/test_simulator.py, tests/test_sim_import*.{sh,py}, docs/*, this packet (scope amended: omniprobe/omniprobe, tests/test_simulator.py)
+- **Verification run**: as above
+- **Criteria impact**: AC-10 added and passing
+- **Blocker or risk**: rocjitsu's file sink needs an existing directory (front end creates it); hybrid dispatch is refused for extensive plugins and not driven for the others
