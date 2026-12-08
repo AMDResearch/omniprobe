@@ -76,3 +76,14 @@
 - **Verification run**: as above
 - **Criteria impact**: none; scope amended (docs/rocjitsu-workflows.md)
 - **Blocker or risk**: kernelDB class layout changed (new members): consumers must rebuild with it (Omniprobe builds it in-tree)
+
+### 2026-12-08 23:00
+
+- **Actor**: claude (Omniprobe-side worker)
+- **Planned step**: supervisor turn 6 (exclusive GPU window): gate-3 energy; Omniprobe GPU regression on kerneldb 0f2408a; importer items
+- **Action taken**: 2 exclusive batches (16 long + 5 init-only runs per variant); MemoryAnalysis simple test and Pennant sedovsmall JSON; importer: empty histograms, runtime_blit_kernel label/reason, processor-only code-object labels
+- **Result**: hydro-phase energy -2.8% (IQRs disjoint, 2 outliers), hydro time -3.2%, power constant ~41 W; Omniprobe output identical; test_sim_import.sh 38/38
+- **Files touched**: tools/sim_import/*, tests/test_sim_import.sh, docs/*, omniprobe/api/*, this packet
+- **Verification run**: as above
+- **Criteria impact**: none
+- **Blocker or risk**: none

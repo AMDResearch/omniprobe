@@ -102,3 +102,33 @@ same compiler and flags: `cmake -DCMAKE_BUILD_TYPE=Release -DPENNANT_USE_MPI=OFF
 - Gate 3 kernel time: for i in 1..5, for v in base mod: `flock -x /tmp/gpu-measure.lock rocprofv3 --kernel-trace --kernel-include-regex gpuMain -d kt-$v-$i -o run -f csv -- $S/pennant-$v/pennant sedovflat.pnt`; `ktsum.py`.
 - Gate 3 energy: `flock -x /tmp/gpu-measure.lock gate3-energy-run.sh VARIANT I` (rocm-smi energy counter of GPU 2 before and after one native run).
 - Gate 3 correctness: base vs mod with `writexy 1`, `cstop 200`, decks sedovsmall, leblanc, nohpoly, sedovflat; `cmp` of `.xy .ze .zp .zr` and of the energy lines.
+
+## Gate 3 energy (exclusive GPU window, 2026-12-08 ~22:50 UTC, GPU 2, `flock -x` held for each batch)
+
+`gate3-energy-batch.sh` (this directory): native runs of `pennant-base` and `pennant-mod`, alternating, reading GPU 2's
+energy counter (`rocm-smi --showenergycounter`) before and after each run. Long runs: sedovflat with `tstop 100.0`,
+`cstop 15000`, 16 per variant (two batches, order swapped in the second). Init-only runs: `cstop 1`, 5 per variant;
+they measure the host/setup phase (mesh generation, allocation, copies: about 4.8 s, 201 J).
+
+| | base | mod |
+|---|---|---|
+| whole run, median [min-max] (IQR) | 356.3 J [354.2-358.8] (355.3-357.5) | 352.2 J [349.1-375.9] (351.2-354.2) |
+| init-only run, median | 201.0 J [200.5-201.9] | 201.3 J [200.6-201.7] |
+| hydro phase = run - median init run | 155.3 J [153.1-157.8] (154.3-156.4) | 150.9 J [147.7-174.6] (149.8-152.9) |
+| hydro time (Pennant's timer) | 3.807 s [3.735-3.852] | 3.686 s [3.611-3.748] |
+| hydro-phase mean power | 40.8 W | 40.9 W |
+
+- Hydro-phase energy -2.8% (median); the interquartile ranges are disjoint, the full ranges are not: two mod runs
+  (batch 1, runs 2 and 3) took 8.85 s and 9.05 s instead of ~8.46 s, a host-side delay (their hydro time was normal).
+- Hydro time -3.2% (median; ranges disjoint).
+- The GPU draws ~41 W during the hydro phase, close to idle: Pennant's kernels are short (25-105 us) and mostly
+  launch-bound. The energy saving is the time saving at constant power; no per-kernel energy is obtainable from the
+  counter (it updates per run, not per kernel).
+
+## Omniprobe runtime unchanged with kerneldb 0f2408a (GPUs 2,3, shared lock)
+
+- `omniprobe -i -a MemoryAnalysis -- simple_memory_analysis_test`: text report identical to the first run (7777ec9 base),
+  apart from the order of thread shut-down messages.
+- `omniprobe -i -a MemoryAnalysis -t json -- pennant-op/pennant sedovsmall.pnt`: 46 dispatch records, every record's
+  accesses and counters identical to the run before any kerneldb change (`runs/op-sedovsmall/op-ma.json` vs
+  `op-ma-0f2408a.json`).
