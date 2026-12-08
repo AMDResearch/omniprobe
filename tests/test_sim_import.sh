@@ -124,6 +124,29 @@ sed 's/"peak":{"agg":"max","unit":"","desc":"[^"]*"},//' "$ENV" > "$WORK/undecla
 "$TOOL" "$WORK/undeclared.jsonl" > /dev/null 2> "$WORK/undeclared.err"; rc=$?
 check AC-3 "an undeclared metric is an error" bash -c "[ $rc -eq 1 ] && grep -q \"'peak' is not a declared metric\" '$WORK/undeclared.err'"
 
+# Real envelope-1 output of rocjitsu's plugins (rjop/hybrid-l2 3f89c95, full simulation of
+# fixture_app.cpp; trimmed to its own code object, envelope_gfx90a.hsaco). No importer code is
+# specific to these schemas: their headers describe them.
+ECO="$FIX/envelope_gfx90a.hsaco"
+for p in pc_profile reuse_distance memory_behavior precision; do
+    "$TOOL" "$FIX/rocjitsu.$p.jsonl" --co "$ECO" -t json -o "$WORK/$p.json" 2>/dev/null; rc=$?
+    check AC-3 "rocjitsu $p output imports through the generic envelope reader" pyassert "
+assert $rc == 0 and r['input']['reader'] == 'envelope', r['input']
+assert r['unattributed'] == {}, r['unattributed']
+assert [c['status'] for c in r['code_objects'] if c['referenced']] == ['matched']" "$WORK/$p.json"
+done
+check AC-3 "pc_profile: s_cbranch_execz of strided_copy, line 9, never taken" pyassert '
+s = {x["pc"]: x for k in r["kernels"] for x in k["sites"]}["0x1e2c"]
+assert s["isa"] == "s_cbranch_execz" and s["line"] == 9, s
+assert s["metrics"]["branch_taken"] == 0 and s["metrics"]["branch_not_taken"] == 1024, s' "$WORK/pc_profile.json"
+check AC-3 "reuse_distance: histogram metric with bucket edges, line 10" pyassert '
+s = {x["pc"]: x for k in r["kernels"] for x in k["sites"]}["0x1ecc"]
+assert s["line"] == 10 and s["metrics"]["accesses"] == 65536 and isinstance(s["metrics"]["histogram"], list), s
+assert [m for m in r["metrics"] if m["name"] == "histogram"][0]["buckets"], r["metrics"]' "$WORK/reuse_distance.json"
+check AC-3 "memory_behavior.v2: lines_touched vs lines_ideal of the strided load" pyassert '
+s = {x["pc"]: x for k in r["kernels"] for x in k["sites"]}["0x1ecc"]
+assert s["metrics"]["lines_touched"] == 65536 and s["metrics"]["lines_ideal"] == 2048, s' "$WORK/memory_behavior.json"
+
 # Review findings (ft_sim-import): PCs kernelDB's basic blocks do not hold,
 # code objects without DWARF, late records before their dispatch, hostile ELF.
 python3 -I - "$L2" "$WORK/branch.jsonl" <<'PY'

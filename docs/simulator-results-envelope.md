@@ -124,4 +124,5 @@ says so in its report.
 | `rocjitsu.l2_miss.v1` | adapter | Pre-envelope: `id`→`dispatch_id`, `rows`→`sites`, no header (the adapter supplies the metric table). `pairs` give the sharing groups. |
 | `rocjitsu.memory_behavior.v1`, `rocjitsu.precision.v1` | adapter | Pre-envelope: decimal `pc`, no `code_load_bias`/`co_hash`/`code_object`. Reported by absolute PC only, until a v2 carries identity. Ratios (`coalescing_ratio`, `lds_conflict_ratio`) are dropped, since they can be derived from the sums. Means (`shadow_instructions`, `shadow_arithmetic`) are turned into sums when `shadow_samples` is present, and dropped otherwise. |
 | `rocjitsu.instruction_mix.v1` | rejected | Keyed by mnemonic, not by PC. |
+| `rocjitsu.pc_profile.v1`, `rocjitsu.reuse_distance.v1`, `rocjitsu.memory_behavior.v2`, `rocjitsu.precision.v2` | generic | Written by rocjitsu `rjop/hybrid-l2` 3f89c95; checked against real output in `tests/test_sim_import.sh`. |
 | any envelope-1 schema | generic | For example `l2_miss.v2`, `memory_behavior.v2`, `precision.v2`, `pc_profile.v1`, `reuse_distance.v1`. |

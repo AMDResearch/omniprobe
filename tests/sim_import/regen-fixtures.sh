@@ -35,3 +35,8 @@ python3 "$HERE/make_envelope_fixture.py" "$HERE/fixture.l2miss.jsonl" "$HERE/fix
 #     -fpass-plugin=$OMNIPROBE_ROOT/lib/plugins/libAMDGCNSubmitAddressMessages-rocm.so \
 #     tests/sim_import/fixture_app.cpp -o fixture_app_op
 #   omniprobe -i -a MemoryAnalysis -t json -o tests/sim_import/fixture.omniprobe-ma.json -- ./fixture_app_op
+
+# rocjitsu.{pc_profile,reuse_distance,memory_behavior,precision}.jsonl and envelope_gfx90a.hsaco:
+# fixture_app built as above, run under a rocjitsu with the envelope-1 plugins
+# (rjop/hybrid-l2 3f89c95 or later) once per plugin, e.g. "plugins": {"pc-profile": {}};
+# the JSONL lines on stdout, trimmed to the records of fixture_app's own code object.
