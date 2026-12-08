@@ -19,6 +19,7 @@ Packet directories follow the pattern: `.agents/workflows/<state>/<workflow-id>/
 | rf_clang-format-consistency | refactor | suspended | unassigned | .clang-format, CMakeLists.txt, scripts/git-hooks/ | None | Team coordination needed | 2026-08-25 |
 | rf_test-organization | refactor | suspended | unassigned | tests/ | None | Design decisions needed | 2026-08-25 |
 | ft_whitepaper-omniprobe | feature | suspended | unassigned | ~/repos/whitepaper_omniprobe/ | None (outside omniprobe repo) | Awaiting user review | 2026-08-25 |
+| ft_sim-import | feature | active | claude (rocjitsu prototype worker) | tools/sim_import/, tests/sim_import/, tests/test_sim_import*, tests/run_all_tests.sh, omniprobe/api/, CMakeLists.txt, docs/simulator-results-envelope.md, docs/sim-import.md, external/kerneldb | tests/run_all_tests.sh touched by suspended rf_test-organization (one added line) | None | 2026-12-08 |
 
 ### rf_lazy-kerneldb-loading's premise is invalidated — read this before resuming it
 
