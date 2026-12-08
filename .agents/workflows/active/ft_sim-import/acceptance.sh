@@ -97,8 +97,7 @@ else
   ac_fail "AC-4" "kfd check failed or missing"
 fi
 
-if BUILD_DIR="$BUILD" python3 -I -m unittest "$AC_REPO_ROOT/tests/test_sim_import_api.py" >/dev/null 2>&1 \
-   || (cd "$AC_REPO_ROOT/tests" && BUILD_DIR="$BUILD" python3 -I -m unittest test_sim_import_api >/dev/null 2>&1); then
+if BUILD_DIR="$BUILD" python3 -I "$AC_REPO_ROOT/tests/test_sim_import_api.py" >/dev/null 2>&1; then
   ac_pass "AC-5" "Python API unittest passes"
 else
   ac_fail "AC-5" "Python API unittest fails"

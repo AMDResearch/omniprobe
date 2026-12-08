@@ -19,6 +19,13 @@ from .results import (
     MemoryAccess,
     MemoryAnalysisResult,
     RunStatus,
+    SimCodeObject,
+    SimGroup,
+    SimImportResult,
+    SimKernel,
+    SimLine,
+    SimMetric,
+    SimSite,
 )
 
 __all__ = [
@@ -41,4 +48,11 @@ __all__ = [
     "MemoryAccess",
     "MemoryAnalysisResult",
     "RunStatus",
+    "SimCodeObject",
+    "SimGroup",
+    "SimImportResult",
+    "SimKernel",
+    "SimLine",
+    "SimMetric",
+    "SimSite",
 ]

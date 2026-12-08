@@ -388,3 +388,127 @@ class BasicBlockTrace:
     truncated: bool = False
     uninstrumented_kernels: dict[str, int] = field(default_factory=dict)
     status: RunStatus = field(default_factory=RunStatus)
+
+
+# ---------------------------------------------------------------------------
+# Simulator results (omniprobe-sim-import, schema omniprobe.sim_import.v1).
+# Metrics are named by the input plugin's header (docs/simulator-results-
+# envelope.md); a value is a number, or a list for a histogram metric.
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class SimMetric:
+    """A metric the simulator plugin declared, with its aggregation (sum, max, min)."""
+    name: str
+    agg: str
+    unit: str = ""
+    desc: str = ""
+    buckets: Optional[list[float]] = None
+
+
+@dataclass
+class SimCodeObject:
+    """A code-object image the simulator ran, and the file it was matched to.
+
+    ``status`` is ``matched``, ``no_match``, ``ambiguous`` (several files match;
+    never guessed), ``no_image`` (dispatch names a hash with no image) or
+    ``unused``.
+    """
+    hash: str
+    size: int
+    status: str
+    files: list[str] = field(default_factory=list)
+    referenced: bool = True
+    nonexec_bytes_differing: int = 0
+
+
+@dataclass
+class SimSite:
+    """One instruction (PC, plus the plugin's ``kind``), aggregated over dispatches.
+
+    ``pc`` is the ELF virtual address in the code object (``pc_is ==
+    "elf_vaddr"``), or the device address when the dispatch carried no code
+    identity (``"absolute"``). ``attribution`` is ``ok`` or the reason it is not:
+    ``no_code_identity``, ``image_missing``, ``no_matching_code_object``,
+    ``ambiguous_code_object``, ``pc_not_an_instruction``. ``isa`` and
+    ``disassembly`` are set whenever the PC was found; ``source_file``/``line``
+    only when the code object has DWARF for it.
+    """
+    pc: int
+    kind: str
+    attribution: str
+    pc_is: str
+    metrics: dict = field(default_factory=dict)
+    attrs: dict[str, str] = field(default_factory=dict)
+    isa: str = ""
+    disassembly: str = ""
+    source_file: str = ""
+    line: int = 0
+    column: int = 0
+    group: Optional[int] = None
+    records: int = 0
+
+
+@dataclass
+class SimLine:
+    """Sites of one source line rolled up with each metric's aggregation."""
+    source_file: str
+    line: int
+    pcs: list[int] = field(default_factory=list)
+    kinds: list[str] = field(default_factory=list)
+    metrics: dict = field(default_factory=dict)
+    groups: list[int] = field(default_factory=list)
+
+
+@dataclass
+class SimGroup:
+    """Sites whose cache lines overlap (l2-miss sharing groups).
+
+    How misses split between members depends on wave scheduling; their sum
+    does not. ``shared`` sums the pairwise line overlaps.
+    """
+    id: int
+    members: list[dict] = field(default_factory=list)
+    shared: int = 0
+
+
+@dataclass
+class SimKernel:
+    """One kernel (per code object), aggregated over its dispatches."""
+    kernel: str
+    code_object: str
+    dispatches: int
+    kernel_symbol: str = ""
+    code_target: str = ""
+    dispatch_ids: list[int] = field(default_factory=list)
+    incomplete_dispatches: int = 0
+    workgroups: int = 0
+    workgroups_observed: int = 0
+    totals: dict = field(default_factory=dict)
+    sites: list[SimSite] = field(default_factory=list)
+    lines: list[SimLine] = field(default_factory=list)
+    groups: list[SimGroup] = field(default_factory=list)
+
+
+@dataclass
+class SimImportResult:
+    """Simulator results attributed to instructions and source lines.
+
+    ``kernels``, their ``sites`` and ``lines`` are ordered by ``rank_by``,
+    highest first. ``unattributed`` maps a reason to counts; a non-empty dict
+    means some sites could not be tied to an instruction (they are still in
+    ``kernels``, by address).
+    """
+    input_schema: str
+    plugin: str
+    reader: str
+    rank_by: str
+    metrics: list[SimMetric] = field(default_factory=list)
+    code_objects: list[SimCodeObject] = field(default_factory=list)
+    kernels: list[SimKernel] = field(default_factory=list)
+    unattributed: dict[str, dict] = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    context: list[dict] = field(default_factory=list)
+    summary: Optional[dict] = None

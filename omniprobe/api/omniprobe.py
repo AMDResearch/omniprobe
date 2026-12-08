@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Callable, Optional, TypeVar
+from typing import Callable, Optional, Sequence, TypeVar
 
 from . import dispatch_spec
 from .results import (
@@ -25,9 +25,18 @@ from .results import (
     MemoryAccess,
     MemoryAnalysisResult,
     RunStatus,
+    SimCodeObject,
+    SimGroup,
+    SimImportResult,
+    SimKernel,
+    SimLine,
+    SimMetric,
+    SimSite,
 )
 
 T = TypeVar("T")
+
+SIM_IMPORT_EXE = "omniprobe-sim-import"
 
 # omniprobe's end-of-run summary of kernels that ran without an instrumented
 # clone (src/interceptor.cc, ~hsaInterceptor).
@@ -303,6 +312,130 @@ class Omniprobe:
             command, "BasicBlockLogger", kernel_filter, dispatches, parse)
         self._attach_status(trace, status, log)
         return trace
+
+    def import_simulation(
+        self,
+        results: str,
+        binaries: Sequence[str] = (),
+        code_objects: Sequence[str] = (),
+        target: Optional[str] = None,
+        kernel_filter: Optional[str] = None,
+    ) -> SimImportResult:
+        """Attribute simulator results to instructions and source lines.
+
+        Runs ``omniprobe-sim-import`` (no GPU needed) on *results*, a JSONL file
+        written by a rocjitsu plugin (docs/simulator-results-envelope.md), and
+        parses its JSON report.
+
+        Parameters
+        ----------
+        results : str
+            The plugin's JSONL output.
+        binaries : sequence of str
+            Applications or libraries whose ``.hip_fatbin`` holds the code.
+        code_objects : sequence of str
+            Code-object files (raw ELF or offload bundle).
+        target : str or None
+            Processor (e.g. ``"gfx90a"``) when the records carry none.
+        kernel_filter : str or None
+            ECMAScript regex on kernel names.
+
+        Raises
+        ------
+        FileNotFoundError
+            If ``omniprobe-sim-import`` is not found.
+        OmniprobeRunError
+            If the importer rejects the input (its message is included).
+        """
+        args = [self._sim_import_executable(), str(results)]
+        for b in binaries:
+            args += ["--binary", str(b)]
+        for c in code_objects:
+            args += ["--co", str(c)]
+        if target is not None:
+            args += ["--target", target]
+        if kernel_filter is not None:
+            args += ["--kernel", kernel_filter]
+        with tempfile.NamedTemporaryFile(
+            suffix=".json", prefix="omniprobe_sim_", delete=False
+        ) as tmp:
+            out = Path(tmp.name)
+        try:
+            proc = subprocess.run(args + ["-t", "json", "-o", str(out)],
+                                  capture_output=True, text=True)
+            if proc.returncode != 0:
+                raise OmniprobeRunError(
+                    f"{SIM_IMPORT_EXE} exited with code {proc.returncode}: "
+                    f"{proc.stderr.strip()}",
+                    proc.returncode,
+                    RunStatus(),
+                )
+            return self._parse_sim_import(out.read_text())
+        finally:
+            out.unlink(missing_ok=True)
+
+    def _sim_import_executable(self) -> str:
+        """omniprobe-sim-import: on PATH, next to omniprobe (install tree), or in the build tree."""
+        exe = shutil.which(SIM_IMPORT_EXE)
+        if exe:
+            return exe
+        here = Path(self._exe).parent
+        for candidate in (here / SIM_IMPORT_EXE,
+                          here.parent / "tools" / "sim_import" / SIM_IMPORT_EXE):
+            if candidate.is_file():
+                return str(candidate)
+        raise FileNotFoundError(
+            f"{SIM_IMPORT_EXE} not found on PATH, next to {self._exe}, or in the build tree")
+
+    @staticmethod
+    def _parse_sim_import(raw: str) -> SimImportResult:
+        """Parse omniprobe-sim-import's JSON (schema omniprobe.sim_import.v1)."""
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Malformed JSON from {SIM_IMPORT_EXE}: {exc}") from exc
+        if data.get("schema") != "omniprobe.sim_import.v1":
+            raise ValueError(f"unexpected schema {data.get('schema')!r} from {SIM_IMPORT_EXE}")
+
+        def site(s: dict) -> SimSite:
+            return SimSite(
+                pc=int(s["pc"], 16), kind=s.get("kind", ""), attribution=s["attribution"],
+                pc_is=s["pc_is"], metrics=s.get("metrics", {}), attrs=s.get("attrs", {}),
+                isa=s.get("isa", ""), disassembly=s.get("disassembly", ""),
+                source_file=s.get("source_file", ""), line=s.get("line", 0),
+                column=s.get("column", 0), group=s.get("group"), records=s.get("records", 0))
+
+        kernels = [
+            SimKernel(
+                kernel=k["kernel"], code_object=k["code_object"], dispatches=k["dispatches"],
+                kernel_symbol=k.get("kernel_symbol", ""), code_target=k.get("code_target", ""),
+                dispatch_ids=k.get("dispatch_ids", []),
+                incomplete_dispatches=k.get("incomplete_dispatches", 0),
+                workgroups=k.get("workgroups", 0), workgroups_observed=k.get("workgroups_observed", 0),
+                totals=k.get("totals", {}),
+                sites=[site(s) for s in k.get("sites", [])],
+                lines=[SimLine(source_file=l["source_file"], line=l["line"],
+                               pcs=[int(p, 16) for p in l.get("pcs", [])], kinds=l.get("kinds", []),
+                               metrics=l.get("metrics", {}), groups=l.get("groups", []))
+                       for l in k.get("lines", [])],
+                groups=[SimGroup(id=g["id"], members=g.get("members", []), shared=g.get("shared", 0))
+                        for g in k.get("groups", [])])
+            for k in data.get("kernels", [])
+        ]
+        inp = data.get("input", {})
+        return SimImportResult(
+            input_schema=inp.get("schema", ""), plugin=inp.get("plugin", ""),
+            reader=inp.get("reader", ""), rank_by=data.get("rank_by", ""),
+            metrics=[SimMetric(name=m["name"], agg=m["agg"], unit=m.get("unit", ""),
+                               desc=m.get("desc", ""), buckets=m.get("buckets"))
+                     for m in data.get("metrics", [])],
+            code_objects=[SimCodeObject(hash=c["hash"], size=c.get("size", 0), status=c["status"],
+                                        files=c.get("files", []), referenced=c.get("referenced", True),
+                                        nonexec_bytes_differing=c.get("nonexec_bytes_differing", 0))
+                          for c in data.get("code_objects", [])],
+            kernels=kernels, unattributed=data.get("unattributed", {}),
+            warnings=inp.get("warnings", []), notes=data.get("notes", []),
+            context=inp.get("context", []), summary=inp.get("summary"))
 
     # ------------------------------------------------------------------
     # Internal helpers

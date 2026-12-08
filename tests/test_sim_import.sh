@@ -131,6 +131,9 @@ else
     echo "SKIP [AC-4] strace not available; /dev/kfd check not run"
 fi
 
+check AC-5 "Python API: Omniprobe.import_simulation() on the fixtures" \
+    env BUILD_DIR="$BUILD_DIR" python3 -I "${SCRIPT_DIR}/test_sim_import_api.py"
+
 echo ""
 echo "Tests run: $TESTS_RUN, passed: $TESTS_PASSED, failed: $TESTS_FAILED"
 [ "$TESTS_FAILED" -eq 0 ]
