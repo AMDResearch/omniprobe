@@ -43,3 +43,14 @@
 - **Verification run**: gates.py outputs
 - **Criteria impact**: none (gates are not acceptance criteria)
 - **Blocker or risk**: none
+
+### 2026-12-08 21:45
+
+- **Actor**: claude (Omniprobe-side worker)
+- **Planned step**: supervisor turn 4: comparison column, gate 3 preparation, new-format outputs
+- **Action taken**: --omniprobe-json (AC-9, real fixture); gate 0 on MI210 (TCC_MISS within 0-1.1% of the simulator for gpuMain2/3/4, 7% for gpuMain5); gate 3: no lost reuse on sedovflat, footprint change in a scratch Pennant (derive mapsp2/mapss3/mapss4), bit-identical on 4 decks; TCC_MISS -13.64%/-9.29% exactly as rocjitsu predicted; kernel time -1.7%/-6.8%; energy unresolved; real pc_profile/reuse_distance/memory_behavior.v2/precision.v2 output (rocjitsu 3f89c95) imports unchanged (fixtures + tests)
+- **Result**: success; test_sim_import.sh 32/32; acceptance 7 PASS 2 WEAK
+- **Files touched**: tools/sim_import/*, omniprobe/api/*, tests/*, docs/*, this packet (artifacts, patch, scripts)
+- **Verification run**: test suite, acceptance.sh, rocprofv3 PMC and kernel-trace runs on GPU 2
+- **Criteria impact**: AC-9 added and passing
+- **Blocker or risk**: exclusive GPU lock for the long energy runs starved by the other worker's back-to-back shared holders

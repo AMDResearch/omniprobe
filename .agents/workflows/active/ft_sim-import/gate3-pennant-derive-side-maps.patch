@@ -1,0 +1,64 @@
+From 790a72c8a6e5fd9a709c14578c5330343716f36b Mon Sep 17 00:00:00 2001
+From: Rene van Oostrum <Rene.vanOostrum@amd.com>
+Date: Tue, 8 Dec 2026 21:12:50 +0000
+Subject: [PATCH] gpuMain2/gpuMain4: derive mapsp2/mapss3/mapss4 from the
+ zone's side layout (scratch experiment)
+
+---
+ src/HydroGPU.cc | 17 +++++++++++------
+ 1 file changed, 11 insertions(+), 6 deletions(-)
+
+diff --git a/src/HydroGPU.cc b/src/HydroGPU.cc
+index 93cc5f0..3567ebd 100644
+--- a/src/HydroGPU.cc
++++ b/src/HydroGPU.cc
+@@ -364,8 +364,15 @@ void gpuMain2(const double dth, const double *const zvol, const double2 *const p
+   const double zez = ze[z];
+   const double rx = zr[z];
+ 
++  // A zone's sides are contiguous and in order (Mesh::initSides): side n's
++  // neighbours are n-1 and n+1 (mod the zone's side count), and its second
++  // point is the next side's first. Deriving them saves reading mapsp2, mapss3
++  // and mapss4 (three side-sized index arrays) from memory.
++  const int nsz = sHi-sLo;
++  const int i3 = (threadIdx.x == 0 ? nsz : threadIdx.x) - 1;
++  const int i4 = (threadIdx.x + 1 == nsz) ? 0 : threadIdx.x + 1;
+   const int p1 = mapsp1[s];
+-  const int p2 = mapsp2[s];
++  const int p2 = __shfl(p1,i4,BLOCKX);
+ 
+   const double2 pxpp1 = pxp(p1);
+   const double2 pxpp2 = pxp(p2);
+@@ -389,17 +396,14 @@ void gpuMain2(const double dth, const double *const zvol, const double2 *const p
+   zp[z] = zpz;
+ 
+   const double smfs = smf[s];
+-  const int s3 = mapss3[s];
+ 
+-  const int i3 = s3-sLo;
+   const double zareap = sumX<BLOCKX>(sareap);
+   const double zrp = zmz/zvolp;
+   const double cmaswts = zrp*zareap*0.5*(smfs+__shfl(smfs,i3,BLOCKX));
+   cmaswt[s] = cmaswts; 
+ 
+-  const int i4 = mapss4[s]-sLo;
+   const double2 pup2 = pu0[p2];
+-  const int p0 = mapsp1[s3];
++  const int p0 = __shfl(p1,i3,BLOCKX);
+   const double2 pxpp0 = pxp(p0);
+   const double2 pup0 = pu0[p0];
+   const double2 pup1 = pu0[p1];
+@@ -701,8 +705,9 @@ static void gpuMain4(const double dth, double *__restrict__ const zvol, const do
+   const int sHi = mapzs[z+1];
+   if (s >= sHi) return;
+ 
++  const int i4 = (threadIdx.x + 1 == sHi-sLo) ? 0 : threadIdx.x + 1;   // as in gpuMain2
+   const int p1 = mapsp1[s];
+-  const int p2 = mapsp2[s];
++  const int p2 = __shfl(p1,i4,BLOCKX);
+   const double2 pxp1 = px[p1];
+   const double2 pxp2 = px[p2];
+ 
+-- 
+2.43.0
+
