@@ -26,6 +26,7 @@ THE SOFTWARE.
 #include "sim_import.h"
 
 #include <algorithm>
+#include <fstream>
 #include <numeric>
 #include <regex>
 #include <set>
@@ -107,6 +108,51 @@ const char* statusName(Attributor::Match::Status s)
     return "?";
 }
 
+std::string normKernel(std::string n)
+{
+    if (n.rfind("void ", 0) == 0) n = n.substr(5);
+    n = n.substr(0, n.find('('));
+    while (!n.empty() && n.back() == ' ') n.pop_back();
+    return n;
+}
+
+std::string baseName(const std::string& f) { return f.substr(f.rfind('/') + 1); }
+
+// Omniprobe MemoryAnalysis JSON (docs/usage.md), global accesses summed per kernel and source line.
+struct OpLine { double used = 0, needed = 0, excess = 0; std::set<std::string> isa; };
+struct OpKernel { uint64_t dispatches = 0; std::map<std::pair<std::string, uint32_t>, OpLine> lines; };
+
+std::map<std::string, OpKernel> loadOmniprobe(const std::string& path, size_t& records)
+{
+    std::ifstream f(path);
+    if (!f) throw std::runtime_error("cannot open " + path);
+    json d;
+    try {
+        d = json::parse(f);
+    } catch (const json::parse_error& e) {
+        throw std::runtime_error(path + ": invalid JSON: " + e.what());
+    }
+    if (d.is_object()) d = json::array({d});
+    if (!d.is_array()) throw std::runtime_error(path + ": expected Omniprobe MemoryAnalysis JSON (an array of dispatches)");
+    std::map<std::string, OpKernel> out;
+    records = d.size();
+    for (const auto& r : d) {
+        if (!r.contains("kernel") || !r.contains("accesses"))
+            throw std::runtime_error(path + ": a record lacks kernel or accesses; is this MemoryAnalysis output?");
+        OpKernel& k = out[normKernel(r["kernel"].get<std::string>())];
+        ++k.dispatches;
+        for (const auto& a : r["accesses"]) {
+            if (a.value("memory_space", "") != "global") continue;
+            OpLine& l = k.lines[{baseName(a.value("source_file", "")), a.value("line", 0u)}];
+            l.used += a.value("cache_lines_used", 0.0);
+            l.needed += a.value("cache_lines_needed", 0.0);
+            l.excess += a.value("excess_cache_lines", 0.0);
+            if (!a.value("isa_instruction", "").empty()) l.isa.insert(a["isa_instruction"].get<std::string>());
+        }
+    }
+    return out;
+}
+
 } // namespace
 
 json buildReport(const Input& in, Attributor& attr, const Options& opt)
@@ -118,6 +164,15 @@ json buildReport(const Input& in, Attributor& attr, const Options& opt)
 
     std::map<std::string, KernelAgg> kernels;
     json unattributed = json::object();
+    std::map<std::string, OpKernel> op;
+    size_t op_records = 0;
+    std::set<std::string> op_matched;
+    if (!opt.omniprobe_json.empty()) {
+        if (!in.metric("misses"))
+            throw std::runtime_error("--omniprobe-json compares L2 misses with cache_lines_used; " + in.schema +
+                                     " has no misses metric");
+        op = loadOmniprobe(opt.omniprobe_json, op_records);
+    }
     std::set<std::string> referenced;
 
     for (const auto& d : in.dispatches) {
@@ -309,21 +364,63 @@ json buildReport(const Input& in, Attributor& attr, const Options& opt)
         for (auto& [_, l] : lines) lorder.push_back(&l);
         std::stable_sort(lorder.begin(), lorder.end(),
                          [&](LineAgg* a, LineAgg* b) { return rankOf(a->metrics) > rankOf(b->metrics); });
+        // Omniprobe comparison: per dispatch, because the two runs may cover different dispatch counts.
+        auto opk = op.find(normKernel(k->kernel));
+        json opsum;
+        std::set<std::pair<std::string, uint32_t>> op_seen;
+        if (opk != op.end()) op_matched.insert(opk->first);
         json ljson = json::array();
-        for (auto* l : lorder)
-            ljson.push_back({{"source_file", l->file}, {"line", l->line}, {"pcs", l->pcs},
-                             {"kinds", std::vector<std::string>(l->kinds.begin(), l->kinds.end())},
-                             {"metrics", metricsJson(l->metrics)},
-                             {"groups", std::vector<int>(l->groups.begin(), l->groups.end())}});
+        for (auto* l : lorder) {
+            json lj = {{"source_file", l->file}, {"line", l->line}, {"pcs", l->pcs},
+                       {"kinds", std::vector<std::string>(l->kinds.begin(), l->kinds.end())},
+                       {"metrics", metricsJson(l->metrics)},
+                       {"groups", std::vector<int>(l->groups.begin(), l->groups.end())}};
+            if (opk != op.end()) {
+                auto key = std::make_pair(baseName(l->file), l->line);
+                auto ol = opk->second.lines.find(key);
+                if (ol == opk->second.lines.end()) {
+                    lj["omniprobe"] = nullptr;
+                } else {
+                    op_seen.insert(key);
+                    double misses = l->metrics.count("misses") ? scalar(l->metrics["misses"]) : 0.0;
+                    double used_pd = ol->second.used / opk->second.dispatches;
+                    json oj = {{"lines_used", valueJson({ol->second.used})},
+                               {"lines_needed", valueJson({ol->second.needed})},
+                               {"excess_cache_lines", valueJson({ol->second.excess})},
+                               {"isa", std::vector<std::string>(ol->second.isa.begin(), ol->second.isa.end())},
+                               {"reuse_captured", used_pd > 0 ? json(1.0 - (misses / k->dispatch_ids.size()) / used_pd)
+                                                              : json(nullptr)}};
+                    lj["omniprobe"] = oj;
+                }
+            }
+            ljson.push_back(lj);
+        }
+        if (opk != op.end()) {
+            json only = json::array();
+            for (const auto& [key, ol] : opk->second.lines)
+                if (!op_seen.count(key) && ol.used > 0)
+                    only.push_back({{"source_file", key.first}, {"line", key.second},
+                                    {"lines_used", valueJson({ol.used})}, {"excess_cache_lines", valueJson({ol.excess})}});
+            opsum = {{"dispatches", opk->second.dispatches}, {"lines_without_simulator_data", only}};
+        }
 
         json kj = {{"kernel", k->kernel}, {"kernel_symbol", k->symbol}, {"code_object", k->code_object},
                    {"code_target", k->code_target}, {"dispatches", k->dispatch_ids.size()},
                    {"dispatch_ids", k->dispatch_ids}, {"incomplete_dispatches", k->incomplete},
                    {"workgroups", k->workgroups}, {"workgroups_observed", k->workgroups_observed},
                    {"totals", metricsJson(ktotals[k])}, {"sites", sites}, {"lines", ljson}, {"groups", groups}};
+        if (!opt.omniprobe_json.empty()) kj["omniprobe"] = opsum;
         kout.push_back(kj);
     }
     out["kernels"] = kout;
+    if (!opt.omniprobe_json.empty()) {
+        std::vector<std::string> unmatched;
+        for (const auto& [name, _] : op)
+            if (!op_matched.count(name)) unmatched.push_back(name);
+        out["omniprobe"] = {{"path", opt.omniprobe_json}, {"dispatch_records", op_records},
+                            {"reuse_captured", "1 - (simulator misses per dispatch) / (Omniprobe cache_lines_used per dispatch), per source line"},
+                            {"kernels_without_simulator_data", unmatched}};
+    }
     out["unattributed"] = unattributed;
     out["notes"] = attr.notes;
     return out;
@@ -409,14 +506,24 @@ void writeText(const json& r, const Options& opt, std::FILE* out)
         std::vector<std::vector<std::string>> rows;
         int n = 0;
         if (opt.by == "line") {
+            const bool cmp = k.contains("omniprobe");
             std::vector<std::string> h = {"#", "source"};
             h.insert(h.end(), cols.begin(), cols.end());
+            if (cmp) h.insert(h.end(), {"lines_used(op)", "reuse_captured"});
             h.insert(h.end(), {"kinds", "pcs", "group"});
             rows.push_back(h);
             for (const auto& l : k["lines"]) {
                 if (++n > opt.top) break;
                 std::vector<std::string> row = {std::to_string(n), shortFile(l["source_file"]) + ":" + fmtNum(l["line"])};
                 for (const auto& c : cols) row.push_back(fmtNum(l["metrics"].value(c, json())));
+                if (cmp) {
+                    const json& o = l.value("omniprobe", json());
+                    row.push_back(o.is_null() ? "-" : fmtNum(o["lines_used"]));
+                    char buf[16] = "-";
+                    if (!o.is_null() && o["reuse_captured"].is_number())
+                        snprintf(buf, sizeof(buf), "%.3f", o["reuse_captured"].get<double>());
+                    row.push_back(buf);
+                }
                 std::string kinds, pcs, grp;
                 for (const auto& x : l["kinds"]) kinds += (kinds.empty() ? "" : ",") + x.get<std::string>();
                 for (const auto& x : l["pcs"]) pcs += (pcs.empty() ? "" : ",") + x.get<std::string>();

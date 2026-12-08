@@ -1,0 +1,98 @@
+[
+{
+  "kernel": "strided_copy(float const*, float*, int, int) [clone .kd]",
+  "dispatch_id": 2,
+  "kernel_dispatch": 1,
+  "accesses": [
+    {
+      "source_file": "/home/rvanoo/rjop/omniprobe/tests/sim_import/fixture_app.cpp",
+      "line": 10,
+      "column": 16,
+      "memory_space": "global",
+      "access_type": "write",
+      "execution_count": 1024,
+      "ir_bytes": 4,
+      "isa_bytes": 4,
+      "isa_instruction": "global_store_dword",
+      "cache_lines_needed": 2048,
+      "cache_lines_used": 2048,
+      "excess_cache_lines": 0,
+      "bank_conflicts": 0
+    },
+    {
+      "source_file": "/home/rvanoo/rjop/omniprobe/tests/sim_import/fixture_app.cpp",
+      "line": 10,
+      "column": 18,
+      "memory_space": "global",
+      "access_type": "read",
+      "execution_count": 1024,
+      "ir_bytes": 4,
+      "isa_bytes": 4,
+      "isa_instruction": "global_load_dword",
+      "cache_lines_needed": 2048,
+      "cache_lines_used": 65536,
+      "excess_cache_lines": 63488,
+      "bank_conflicts": 0
+    }
+  ],
+  "unanalyzed_flat_accesses": 0,
+  "unattributed_accesses": 0,
+  "merged_lds_accesses": 0,
+  "metadata": {
+    "version": "null",
+    "timestamp": "2026-12-08 21:29:17",
+    "gpu_info": {
+      "architecture": "gfx90a",
+      "cache_line_size": 128
+    }
+  }
+},
+{
+  "kernel": "scale(float*, int, float) [clone .kd]",
+  "dispatch_id": 3,
+  "kernel_dispatch": 1,
+  "accesses": [
+    {
+      "source_file": "/home/rvanoo/rjop/omniprobe/tests/sim_import/fixture_app.cpp",
+      "line": 17,
+      "column": 17,
+      "memory_space": "global",
+      "access_type": "read",
+      "execution_count": 1024,
+      "ir_bytes": 4,
+      "isa_bytes": 4,
+      "isa_instruction": "global_load_dword",
+      "cache_lines_needed": 2048,
+      "cache_lines_used": 2048,
+      "excess_cache_lines": 0,
+      "bank_conflicts": 0
+    },
+    {
+      "source_file": "/home/rvanoo/rjop/omniprobe/tests/sim_import/fixture_app.cpp",
+      "line": 17,
+      "column": 17,
+      "memory_space": "global",
+      "access_type": "write",
+      "execution_count": 1024,
+      "ir_bytes": 4,
+      "isa_bytes": 4,
+      "isa_instruction": "global_store_dword",
+      "cache_lines_needed": 2048,
+      "cache_lines_used": 2048,
+      "excess_cache_lines": 0,
+      "bank_conflicts": 0
+    }
+  ],
+  "unanalyzed_flat_accesses": 0,
+  "unattributed_accesses": 0,
+  "merged_lds_accesses": 0,
+  "metadata": {
+    "version": "null",
+    "timestamp": "2026-12-08 21:29:17",
+    "gpu_info": {
+      "architecture": "gfx90a",
+      "cache_line_size": 128
+    }
+  }
+}
+]

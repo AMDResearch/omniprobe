@@ -156,6 +156,7 @@ struct Options {
     std::string output;
     std::string by = "pc";
     std::string kernel_regex;
+    std::string omniprobe_json;    // Omniprobe MemoryAnalysis -t json output to compare with
     std::string rank_by;
     int top = 20;
 };

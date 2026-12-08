@@ -190,6 +190,28 @@ PY
 "$TOOL" "$L2" --co "$WORK/hostile.hsaco" > /dev/null 2> "$WORK/hostile.err"; rc=$?
 check AC-2 "hostile program-header offset: clean error, no crash" bash -c "[ $rc -eq 1 ] && grep -q 'truncated program header' '$WORK/hostile.err'"
 
+# --omniprobe-json: per-line comparison with Omniprobe's cache_lines_used.
+# fixture.omniprobe-ma.json is real MemoryAnalysis output of fixture_app.cpp on an MI210.
+OPJ="$FIX/fixture.omniprobe-ma.json"
+"$TOOL" "$L2" --co "$CO" --omniprobe-json "$OPJ" -t json -o "$WORK/cmp.json" 2>/dev/null; rc=$?
+check AC-9 "comparison: lines_used and reuse_captured per line" pyassert "
+assert $rc == 0
+k = {k['kernel'].split('(')[0]: k for k in r['kernels']}
+l10 = [l for l in k['strided_copy']['lines'] if l['line'] == 10][0]['omniprobe']
+assert l10['lines_used'] == 67584 and l10['excess_cache_lines'] == 63488, l10
+assert abs(l10['reuse_captured'] - (1 - 4096 / 67584)) < 1e-12, l10
+l17 = [l for l in k['scale']['lines'] if l['line'] == 17][0]['omniprobe']
+assert l17['lines_used'] == 4096 and l17['reuse_captured'] == 0.5, l17
+assert k['scale']['omniprobe']['dispatches'] == 1
+assert r['omniprobe']['kernels_without_simulator_data'] == [], r['omniprobe']
+hdr = [l for l in k['strided_copy']['lines'] if l['line'] != 10]
+assert all(l['omniprobe'] is None for l in hdr), hdr" "$WORK/cmp.json"
+"$TOOL" "$L2" --co "$CO" --omniprobe-json "$OPJ" --by line > "$WORK/cmp.txt" 2>/dev/null
+check AC-9 "comparison columns in the --by line text view" \
+    grep -qE 'fixture_app.cpp:10 +4096 .* 67584 +0\.939 ' "$WORK/cmp.txt"
+"$TOOL" "$ENV" --co "$CO" --omniprobe-json "$OPJ" > /dev/null 2> "$WORK/cmp-env.err"; rc=$?
+check AC-9 "comparison needs a misses metric" bash -c "[ $rc -eq 1 ] && grep -q 'has no misses metric' '$WORK/cmp-env.err'"
+
 if command -v strace > /dev/null 2>&1; then
     strace -f -qq -e trace=openat,open -o "$WORK/strace.txt" "$TOOL" "$L2" --co "$CO" > /dev/null 2>&1
     check AC-4 "no /dev/kfd or /dev/dri opened" bash -c "! grep -qE '/dev/(kfd|dri)' '$WORK/strace.txt' && grep -q fixture_gfx90a '$WORK/strace.txt'"

@@ -459,6 +459,10 @@ class SimLine:
     kinds: list[str] = field(default_factory=list)
     metrics: dict = field(default_factory=dict)
     groups: list[int] = field(default_factory=list)
+    # With omniprobe_json=: Omniprobe's lines_used, lines_needed,
+    # excess_cache_lines, isa and reuse_captured for this line; None when
+    # Omniprobe has no global access on it.
+    omniprobe: Optional[dict] = None
 
 
 @dataclass

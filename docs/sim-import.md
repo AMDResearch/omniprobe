@@ -32,6 +32,7 @@ omniprobe-sim-import --list-schemas
 | `--top N` | Rows per kernel in the text view (default 20). JSON always holds every row. |
 | `--kernel REGEX` | Only dispatches whose kernel name matches. |
 | `--rank-by METRIC` | Order rows by this metric, not the plugin's default. |
+| `--omniprobe-json FILE` | Compare with Omniprobe: the `MemoryAnalysis -t json` output of the same program (below). |
 
 The exit status is 0 on success, 1 for unreadable or invalid input (the message names the file
 and line), and 2 for usage errors.
@@ -79,6 +80,31 @@ files go to `$TMPDIR`.
   - `lines[]`: per source line, with its PCs and metrics;
   - `groups[]`: the sharing groups.
 - `unattributed`: per reason, the number of sites and records and the rank metric's total.
+
+## Comparison with Omniprobe (`--omniprobe-json`)
+
+The importer can join l2-miss results with Omniprobe's `MemoryAnalysis -t json` output for the same
+program and input, which ran instrumented on real hardware. The two are joined per kernel and per
+source line (file name and line number). Each line then gains:
+
+- `lines_used`: Omniprobe's `cache_lines_used`, the distinct cache lines each wave-level access
+  touched, summed;
+- `lines_needed`, `excess_cache_lines`, and the line's `isa`;
+- `reuse_captured = 1 − (misses per dispatch) / (lines_used per dispatch)`.
+
+How to read `reuse_captured`:
+
+- **Close to 0:** every line an access touches misses. This is the compulsory floor of a
+  streaming access: the L2 cannot help, and the only lever is touching fewer lines (a smaller
+  footprint).
+- **High:** neighbouring instructions or waves reuse each other's lines.
+- **Negative:** lines are fetched more than once, which means reuse is being lost.
+
+Lines that only Omniprobe saw are listed per kernel as `lines_without_simulator_data`. Kernels
+that only Omniprobe saw are listed in `omniprobe.kernels_without_simulator_data`. Neither
+excess (coalescing) nor misses alone tell these cases apart; the combination does.
+
+In the text view, `--by line` adds the `lines_used(op)` and `reuse_captured` columns.
 
 ## Inputs
 

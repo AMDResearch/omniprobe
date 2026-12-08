@@ -63,6 +63,9 @@ TMPDIR-honouring temp files (637544f).
 - **AC-6**: the suite is registered in `tests/run_all_tests.sh` as GPU-free (text presence: WEAK).
 - **AC-7**: the envelope spec and a usage page exist (text presence: WEAK).
 - **AC-8**: writes stay inside the write-scope block.
+- **AC-9** (added 2026-12-08, supervisor ruling on gate 1): with `--omniprobe-json`, each source line
+  carries Omniprobe's `cache_lines_used` and `reuse_captured = 1 - misses/lines_used` (per dispatch),
+  checked in `tests/test_sim_import.sh` against real MemoryAnalysis output of the fixture app.
 
 ## Failure Policy
 
@@ -111,6 +114,7 @@ kerneldb rvanoo/rocjitsu-sim-import (c771f84, 637544f).
 | AC-5 | `python3 -m unittest tests/test_sim_import_api.py` exit status |
 | AC-6, AC-7 | grep (text presence only, WEAK) |
 | AC-8 | `ac_check_write_scope` |
+| AC-9 | `tests/test_sim_import.sh` [AC-9] lines |
 
 ## References
 

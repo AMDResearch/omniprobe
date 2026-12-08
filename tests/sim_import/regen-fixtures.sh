@@ -29,3 +29,9 @@ ROCR_VISIBLE_DEVICES=0 ROCJITSU_RUNTIME_DIR="$W/rt" "$ROCJITSU" --config "$W/rj.
 # identity so the unattributed path stays covered.
 python3 "$HERE/trim_fixture.py" "$W/raw.jsonl" "$HERE/fixture.l2miss.jsonl"
 python3 "$HERE/make_envelope_fixture.py" "$HERE/fixture.l2miss.jsonl" "$HERE/fixture.envelope.jsonl"
+
+# fixture.omniprobe-ma.json needs a GPU (gfx90a) and an Omniprobe install ($OMNIPROBE_ROOT):
+#   hipcc -O2 -g --offload-arch=gfx90a \
+#     -fpass-plugin=$OMNIPROBE_ROOT/lib/plugins/libAMDGCNSubmitAddressMessages-rocm.so \
+#     tests/sim_import/fixture_app.cpp -o fixture_app_op
+#   omniprobe -i -a MemoryAnalysis -t json -o tests/sim_import/fixture.omniprobe-ma.json -- ./fixture_app_op

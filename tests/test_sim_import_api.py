@@ -75,6 +75,14 @@ class ImportTest(unittest.TestCase):
         hist = [m for m in r.metrics if m.name == "hist"][0]
         self.assertEqual(hist.buckets, [0, 1, 2])
 
+    def test_omniprobe_comparison(self):
+        r = make_api().import_simulation(str(FIX / "fixture.l2miss.jsonl"),
+                                         code_objects=[str(FIX / "fixture_gfx90a.hsaco")],
+                                         omniprobe_json=str(FIX / "fixture.omniprobe-ma.json"))
+        k = {k.kernel.split("(")[0]: k for k in r.kernels}["scale"]
+        line = [l for l in k.lines if l.line == 17][0]
+        self.assertEqual(line.omniprobe["reuse_captured"], 0.5)
+
     def test_bad_input_raises(self):
         with self.assertRaises(OmniprobeRunError) as ctx:
             make_api().import_simulation(str(FIX / "fixture_app.cpp"))

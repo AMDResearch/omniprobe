@@ -320,6 +320,7 @@ class Omniprobe:
         code_objects: Sequence[str] = (),
         target: Optional[str] = None,
         kernel_filter: Optional[str] = None,
+        omniprobe_json: Optional[str] = None,
     ) -> SimImportResult:
         """Attribute simulator results to instructions and source lines.
 
@@ -339,6 +340,11 @@ class Omniprobe:
             Processor (e.g. ``"gfx90a"``) when the records carry none.
         kernel_filter : str or None
             ECMAScript regex on kernel names.
+        omniprobe_json : str or None
+            Omniprobe MemoryAnalysis ``-t json`` output of the same program. Each
+            :class:`SimLine` then carries ``omniprobe`` (``lines_used``,
+            ``lines_needed``, ``excess_cache_lines``, ``reuse_captured`` =
+            1 - misses/lines_used per dispatch). l2-miss input only.
 
         Raises
         ------
@@ -356,6 +362,8 @@ class Omniprobe:
             args += ["--target", target]
         if kernel_filter is not None:
             args += ["--kernel", kernel_filter]
+        if omniprobe_json is not None:
+            args += ["--omniprobe-json", str(omniprobe_json)]
         with tempfile.NamedTemporaryFile(
             suffix=".json", prefix="omniprobe_sim_", delete=False
         ) as tmp:
@@ -420,7 +428,8 @@ class Omniprobe:
                 sites=[site(s) for s in k.get("sites", [])],
                 lines=[SimLine(source_file=l["source_file"], line=l["line"],
                                pcs=[int(p, 16) for p in l.get("pcs", [])], kinds=l.get("kinds", []),
-                               metrics=l.get("metrics", {}), groups=l.get("groups", []))
+                               metrics=l.get("metrics", {}), groups=l.get("groups", []),
+                               omniprobe=l.get("omniprobe"))
                        for l in k.get("lines", [])],
                 groups=[SimGroup(id=g["id"], members=g.get("members", []), shared=g.get("shared", 0))
                         for g in k.get("groups", [])])

@@ -46,6 +46,9 @@ static void usage(std::FILE* f)
         "  --top N           rows per kernel in the text view (default 20)\n"
         "  --kernel REGEX    only dispatches whose kernel name matches\n"
         "  --rank-by METRIC  order by this metric instead of the schema's default\n"
+        "  --omniprobe-json FILE  Omniprobe MemoryAnalysis -t json output of the same program: adds\n"
+        "                    per line cache_lines_used and reuse_captured = 1 - misses/lines_used\n"
+        "                    (per dispatch; l2-miss input only)\n"
         "  --list-schemas    print the schemas this importer reads, and exit\n"
         "  -h, --help\n"
         "\n"
@@ -78,6 +81,7 @@ int main(int argc, char** argv)
         else if (a == "--by") opt.by = need("pc or line");
         else if (a == "--kernel") opt.kernel_regex = need("a regular expression");
         else if (a == "--rank-by") opt.rank_by = need("a metric name");
+        else if (a == "--omniprobe-json") opt.omniprobe_json = need("a file");
         else if (a == "--top") {
             std::string v = need("a number");
             char* end = nullptr;
