@@ -4,8 +4,9 @@
 
 ## Current Status
 
-Importer, tests, Python API and docs implemented, reviewed and committed; acceptance passes
-(2 WEAK text-presence checks). Gates 1/2 on Pennant sedovflat done; results in artifacts.md.
+Importer, Omniprobe comparison, simulator mode (`omniprobe --simulator rocjitsu`, incl. hybrid
+dispatch) and docs done and committed; acceptance passes (8 PASS, 2 WEAK). Gates 0-3 recorded in
+artifacts.md. Kept active (supervisor ruling) for further rocjitsu plugin changes.
 
 ## Last Verified
 
@@ -13,8 +14,8 @@ kerneldb agent-free constructor: GPU-free probe on Pennant, 0 /dev/kfd opens (20
 
 ## Next Exact Step
 
-Stay active (supervisor ruling) until the rocjitsu envelope plugins settle. Next: gate 3 on the
-MI210 is prepared (artifacts.md); energy needs a longer exclusive-lock window.
+Re-run tests/test_sim_import.sh with ROCJITSU (and the SIM_HYBRID_* variables on a GPU node)
+whenever the rocjitsu branch changes; then promote the packet to done/ when the plugin set is final.
 
 ## Active Risks / Blockers
 

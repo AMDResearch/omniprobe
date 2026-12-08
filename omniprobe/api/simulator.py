@@ -87,8 +87,13 @@ class SimRun:
     notes: list = field(default_factory=list)
 
 
-def check_request(plugins: Sequence[str], every: Optional[int] = None, hybrid: bool = False) -> list:
-    """Validate a request and return notes for the user. Raises SimulatorError on refusal."""
+def check_request(plugins: Sequence[str], every: Optional[int] = None, hybrid: Optional[int] = None,
+                  hybrid_kernel: Optional[str] = None) -> list:
+    """Validate a request and return notes for the user. Raises SimulatorError on refusal.
+
+    hybrid: simulate this many workgroups of each dispatch of hybrid_kernel and run the
+    rest on a real GPU (rocjitsu's forward hybrid dispatch).
+    """
     if not plugins:
         raise SimulatorError("usage", "no simulator plugin given (--sim-plugins)")
     notes = []
@@ -99,7 +104,7 @@ def check_request(plugins: Sequence[str], every: Optional[int] = None, hybrid: b
             raise SimulatorError("usage", f"unknown simulator plugin '{p}'; known: {', '.join(PLUGINS)}")
     if len(set(plugins)) != len(plugins):
         raise SimulatorError("usage", "a plugin is listed twice")
-    if hybrid:
+    if hybrid is not None:
         bad = [p for p in plugins if PLUGINS[p]["extensive"]]
         if bad:
             raise SimulatorError(
@@ -107,9 +112,15 @@ def check_request(plugins: Sequence[str], every: Optional[int] = None, hybrid: b
                 f"{', '.join(bad)} under hybrid dispatch would be wrong: a sampled workgroup runs without "
                 "its neighbours and without capacity pressure, so L2 misses and reuse distances of the "
                 "sample do not describe the kernel. Run the full simulation instead.")
-        raise SimulatorError(
-            "usage", "hybrid dispatch is not driven by this front end yet; run rocjitsu directly with a "
-                     "hybrid_dispatch config block (see rocjitsu's docs/plugins.md).")
+        if hybrid < 1:
+            raise SimulatorError("usage", "--sim-hybrid needs a positive number of workgroups")
+        if not hybrid_kernel:
+            raise SimulatorError("usage", "--sim-hybrid needs --sim-hybrid-kernel: the kernel's symbol, exactly "
+                                          "as in the code object (rocjitsu splits one kernel, matched by name)")
+        notes.append(f"hybrid dispatch: the simulator runs workgroups [0, {hybrid}) of each {hybrid_kernel} "
+                     "dispatch and a real GPU runs the whole grid (redundant grid): the kernel must be "
+                     "idempotent over its output (for GEMMs, beta=0); totals are of the sample "
+                     "(workgroups_observed)")
     if every is not None:
         if every < 1:
             raise SimulatorError("usage", "--sim-every needs a positive number")
@@ -183,8 +194,9 @@ def results_path(plugin: str, outdir: str) -> str:
 
 
 def make_config(base: dict, plugin: str, outdir: str, kernel: Optional[str] = None,
-                every: Optional[int] = None) -> dict:
-    """The base config with one plugin, its output location and its dispatch filters."""
+                every: Optional[int] = None, hybrid: Optional[dict] = None) -> dict:
+    """The base config with one plugin, its output location and its dispatch filters,
+    and the hybrid_dispatch block if given."""
     cfg = copy.deepcopy(base)
     entry = {}
     if plugin == "l2-miss":
@@ -197,7 +209,40 @@ def make_config(base: dict, plugin: str, outdir: str, kernel: Optional[str] = No
     cfg["plugins"] = {plugin: entry}
     cfg["require_all_plugins"] = True
     cfg["sinks"] = {"types": ["file"], "dir": os.path.join(outdir, "sinks")}
+    if hybrid:
+        cfg["hybrid_dispatch"] = dict(hybrid)
     return cfg
+
+
+def hybrid_block(count: int, kernel_name: str, base_config: str, agent_path: Optional[str] = None) -> dict:
+    """rocjitsu's forward hybrid dispatch: the simulator runs workgroups [0, count), the hardware
+    agent the whole grid (redundant_hardware_grid: gfx90a cannot take the filter prologue)."""
+    block = {"enabled": True, "policy": "prefix", "count": count, "kernel_name": kernel_name,
+             "redundant_hardware_grid": True}
+    if "gfx90a" in os.path.basename(base_config):
+        block["guest_target_id"] = block["host_target_id"] = "gfx90a"
+    if agent_path:
+        block["agent_path"] = agent_path
+    return block
+
+
+def hwagent_wrapper(rocjitsu: str, outdir: str, devices: str) -> str:
+    """A launcher for rocjitsu's hardware agent that selects the caller's GPUs.
+
+    The agent inherits the application's environment, where ROCR_VISIBLE_DEVICES names the
+    simulated device, and takes the first GPU HSA lists. The wrapper restores the caller's
+    ROCR_VISIBLE_DEVICES for the agent alone.
+    """
+    agent = Path(rocjitsu).resolve().parent.parent / "rocjitsu-hwagent"
+    if not agent.is_file():
+        raise SimulatorError("not_found", f"rocjitsu's hardware agent not found at {agent}")
+    if any(c not in "0123456789,-abcdefABCDEFxGPU" for c in devices):
+        raise SimulatorError("usage", f"unexpected ROCR_VISIBLE_DEVICES value {devices!r}")
+    path = Path(outdir) / "hwagent.sh"
+    path.write_text(f"#!/bin/sh\nROCR_VISIBLE_DEVICES='{devices}'\nexport ROCR_VISIBLE_DEVICES\n"
+                    f"exec '{agent}' \"$@\"\n")
+    path.chmod(0o755)
+    return str(path)
 
 
 def make_env(base_env: dict, runtime_dir: str) -> dict:
@@ -225,18 +270,35 @@ def make_argv(rocjitsu: str, config_path: str, app: Sequence[str], threads: Opti
 
 def plan(app: Sequence[str], plugins: Sequence[str], outdir: str, rocjitsu: str, base_config: str,
          kernel: Optional[str] = None, every: Optional[int] = None, threads: Optional[int] = None,
-         hybrid: bool = False, env: Optional[dict] = None) -> tuple:
-    """Validate, write the configs and return (runs, notes). Nothing is run."""
+         hybrid: Optional[int] = None, hybrid_kernel: Optional[str] = None,
+         env: Optional[dict] = None) -> tuple:
+    """Validate, write the configs and return (runs, notes). Nothing is run.
+
+    Under hybrid dispatch the hardware half runs on the GPU the caller's ROCR_VISIBLE_DEVICES
+    selects (first listed); without it, on the first GPU HSA enumerates.
+    """
     if not app:
         raise SimulatorError("usage", "no application given (omniprobe --simulator rocjitsu ... -- app args)")
     if threads is not None and threads < 1:
         raise SimulatorError("usage", "--sim-threads needs a positive number")
-    notes = check_request(plugins, every=every, hybrid=hybrid)
+    notes = check_request(plugins, every=every, hybrid=hybrid, hybrid_kernel=hybrid_kernel)
+    caller_env = os.environ if env is None else env
     if kernel:
         no_filter = [p for p in plugins if not PLUGINS[p]["filters"]]
         if no_filter:
             notes.append(f"{', '.join(no_filter)} observe every dispatch; --sim-kernel filters their report only")
     base = json.loads(Path(base_config).read_text())
+    hybrid_cfg = None
+    if hybrid is not None:
+        os.makedirs(outdir, exist_ok=True)
+        devices = caller_env.get("ROCR_VISIBLE_DEVICES", "")
+        agent = hwagent_wrapper(rocjitsu, os.path.abspath(outdir), devices) if devices else None
+        if not devices:
+            notes.append("hybrid dispatch: ROCR_VISIBLE_DEVICES is not set, so the hardware half runs on "
+                         "the first GPU HSA lists; set it to choose the GPU")
+        else:
+            notes.append(f"hybrid dispatch: the hardware half runs with ROCR_VISIBLE_DEVICES={devices}")
+        hybrid_cfg = hybrid_block(hybrid, hybrid_kernel, base_config, agent)
     runs = []
     for plugin in plugins:
         pdir = os.path.abspath(os.path.join(outdir, plugin))
@@ -244,10 +306,10 @@ def plan(app: Sequence[str], plugins: Sequence[str], outdir: str, rocjitsu: str,
         runtime_dir = os.path.join(pdir, "runtime")
         os.makedirs(runtime_dir, exist_ok=True)
         cfg_path = os.path.join(pdir, "rocjitsu-config.json")
-        Path(cfg_path).write_text(json.dumps(make_config(base, plugin, pdir, kernel, every), indent=1))
+        Path(cfg_path).write_text(json.dumps(make_config(base, plugin, pdir, kernel, every, hybrid_cfg), indent=1))
         runs.append(SimRun(plugin=plugin, config_path=cfg_path,
                            argv=make_argv(rocjitsu, cfg_path, app, threads),
-                           env=make_env(os.environ if env is None else env, runtime_dir),
+                           env=make_env(caller_env, runtime_dir),
                            results_path=results_path(plugin, pdir),
                            log_path=os.path.join(pdir, "simulator.log")))
     return runs, notes

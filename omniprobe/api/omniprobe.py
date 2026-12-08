@@ -398,6 +398,8 @@ class Omniprobe:
         rocjitsu: Optional[str] = None,
         sim_config: Optional[str] = None,
         output_dir: Optional[str] = None,
+        hybrid: Optional[int] = None,
+        hybrid_kernel: Optional[str] = None,
     ) -> SimulationResult:
         """Run *command* under the rocjitsu GPU simulator and import each plugin's results.
 
@@ -427,6 +429,10 @@ class Omniprobe:
             The simulator launcher and base config (default: located as the CLI does).
         output_dir : str or None
             Where configs, plugin output and logs go (default: a new temporary directory).
+        hybrid, hybrid_kernel : optional
+            Hybrid dispatch: simulate workgroups [0, hybrid) of each dispatch of the kernel
+            whose symbol is *hybrid_kernel*; a real GPU (the one ``ROCR_VISIBLE_DEVICES``
+            selects) runs the whole grid. pc-profile, memory-behavior and precision only.
 
         Raises
         ------
@@ -439,7 +445,8 @@ class Omniprobe:
         cfg = simulator.find_config(rj, sim_config)
         outdir = output_dir or tempfile.mkdtemp(prefix="omniprobe_sim_")
         runs, notes = simulator.plan(app, list(plugins), outdir, rj, cfg, kernel=kernel_filter,
-                                     every=every, threads=threads)
+                                     every=every, threads=threads, hybrid=hybrid,
+                                     hybrid_kernel=hybrid_kernel)
         result = SimulationResult(simulator=rj, config=cfg, output_dir=os.path.abspath(outdir), notes=notes)
         for run in runs:
             simulator.execute(run)

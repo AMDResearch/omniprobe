@@ -336,6 +336,25 @@ else
     echo "SKIP [AC-10] end-to-end simulator run: set ROCJITSU or ROCJITSU_ROOT (and have hipcc)"
 fi
 
+# Hybrid dispatch end to end (needs a GPU, rocjitsu, and a rocBLAS SGEMM driver taking
+# "s M N K reps beta" and printing "hash=..."): SIM_HYBRID_GEMM=/path/to/gemm, SIM_HYBRID_KERNEL=<symbol>,
+# SIM_HYBRID_CO=<the TensileLibrary .co holding it>.
+if [ -n "${SIM_HYBRID_GEMM:-}" ] && [ -n "${SIM_HYBRID_KERNEL:-}" ] && [ -n "${SIM_HYBRID_CO:-}" ] \
+        && [ -n "${ROCJITSU:-}${ROCJITSU_ROOT:-}" ]; then
+    native=$("$SIM_HYBRID_GEMM" s 1024 1024 1024 1 0 2>&1 | grep -o 'hash=[0-9a-f]*')
+    (cd "$WORK" && "${OMNIPROBE_ROOT}/bin/omniprobe" --simulator rocjitsu --sim-plugins pc-profile \
+        --sim-hybrid 4 --sim-hybrid-kernel "$SIM_HYBRID_KERNEL" --sim-co "$SIM_HYBRID_CO" --sim-output-dir "$WORK/hyb" \
+        -t json -o "$WORK/hyb.json" -- "$SIM_HYBRID_GEMM" s 1024 1024 1024 1 0 > "$WORK/hyb.log" 2>&1); rc=$?
+    check AC-10 "hybrid: SGEMM 1024^3 beta=0, K=4 simulated workgroups, output equals native" pyassert "
+assert $rc == 0, open('$WORK/hyb.log').read()[-1500:]
+assert '$native' and '$native' in open('$WORK/hyb/pc-profile/simulator.log').read(), '$native'
+k = [k for k in r['runs'][0]['report']['kernels'] if k['kernel'] == '${SIM_HYBRID_KERNEL}'][0]
+assert k['workgroups_observed'] == 4 and k['workgroups'] > 4, k['workgroups']
+assert all(s['attribution'] == 'ok' for s in k['sites'])" "$WORK/hyb.json"
+else
+    echo "SKIP [AC-10] hybrid end-to-end: set SIM_HYBRID_GEMM, SIM_HYBRID_KERNEL, SIM_HYBRID_CO and ROCJITSU (needs a GPU)"
+fi
+
 if command -v strace > /dev/null 2>&1; then
     strace -f -qq -e trace=openat,open -o "$WORK/strace.txt" "$TOOL" "$L2" --co "$CO" > /dev/null 2>&1
     check AC-4 "no /dev/kfd or /dev/dri opened" bash -c "! grep -qE '/dev/(kfd|dri)' '$WORK/strace.txt' && grep -q fixture_gfx90a '$WORK/strace.txt'"

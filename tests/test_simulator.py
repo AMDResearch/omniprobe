@@ -36,11 +36,13 @@ class RequestTest(unittest.TestCase):
         self.assertIn("no banks", str(self.refused(["lds-banks"])))
 
     def test_l2_miss_under_hybrid_is_refused(self):
-        e = self.refused(["l2-miss"], hybrid=True)
+        e = self.refused(["l2-miss"], hybrid=4, hybrid_kernel="k")
         self.assertEqual(e.kind, "refused")
         self.assertIn("neighbours", str(e))
-        self.assertEqual(self.refused(["reuse-distance"], hybrid=True).kind, "refused")
-        self.assertEqual(self.refused(["pc-profile"], hybrid=True).kind, "usage")   # not driven here yet
+        self.assertEqual(self.refused(["reuse-distance"], hybrid=4, hybrid_kernel="k").kind, "refused")
+        self.assertEqual(self.refused(["pc-profile"], hybrid=4).kind, "usage")      # needs the kernel
+        notes = simulator.check_request(["pc-profile", "memory-behavior"], hybrid=4, hybrid_kernel="k")
+        self.assertTrue(any("beta=0" in n for n in notes))
 
     def test_every_needs_a_plugin_that_samples_dispatches(self):
         self.assertIn("cannot observe a subset", str(self.refused(["l2-miss"], every=4)))
@@ -126,6 +128,43 @@ class LocateTest(unittest.TestCase):
             self.assertEqual(r.argv[-2:], ["--", "./app"])
 
 
+class HybridTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.rj = root / "build" / "tools" / "rocjitsu" / "rocjitsu"
+        self.rj.parent.mkdir(parents=True)
+        for exe in (self.rj, root / "build" / "tools" / "rocjitsu-hwagent"):
+            exe.write_text("#!/bin/sh\n")
+            exe.chmod(0o755)
+        self.cfg = root / simulator.DEFAULT_CONFIG_NAME
+        self.cfg.write_text(json.dumps(BASE))
+        self.out = root / "out"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_block_and_agent_on_the_callers_gpu(self):
+        runs, notes = simulator.plan(["./gemm"], ["pc-profile"], str(self.out), str(self.rj), str(self.cfg),
+                                     hybrid=4, hybrid_kernel="Cijk_X", env={"ROCR_VISIBLE_DEVICES": "2"})
+        cfg = json.loads(Path(runs[0].config_path).read_text())
+        h = cfg["hybrid_dispatch"]
+        self.assertEqual((h["enabled"], h["policy"], h["count"], h["kernel_name"], h["redundant_hardware_grid"]),
+                         (True, "prefix", 4, "Cijk_X", True))
+        self.assertEqual(h["guest_target_id"], "gfx90a")
+        wrapper = Path(h["agent_path"]).read_text()
+        self.assertIn("ROCR_VISIBLE_DEVICES='2'", wrapper)
+        self.assertIn("rocjitsu-hwagent", wrapper)
+        self.assertEqual(runs[0].env["ROCR_VISIBLE_DEVICES"], "0")     # the application: simulated device
+        self.assertTrue(any("ROCR_VISIBLE_DEVICES=2" in n for n in notes))
+
+    def test_without_devices_the_default_agent_is_used_and_said(self):
+        runs, notes = simulator.plan(["./gemm"], ["precision"], str(self.out), str(self.rj), str(self.cfg),
+                                     hybrid=2, hybrid_kernel="k", env={})
+        self.assertNotIn("agent_path", json.loads(Path(runs[0].config_path).read_text())["hybrid_dispatch"])
+        self.assertTrue(any("first GPU" in n for n in notes))
+
+
 class CliTest(unittest.TestCase):
     """The omniprobe launcher's refusals, which happen before anything is run."""
 
@@ -151,7 +190,7 @@ class CliTest(unittest.TestCase):
         self.assertNotIn("simulating with", p.stdout)
 
     def test_l2_miss_with_hybrid_is_refused(self):
-        p = self.run_cli("--sim-plugins", "l2-miss", "--sim-hybrid", "--sim-config", os.devnull, "--", "true")
+        p = self.run_cli("--sim-plugins", "l2-miss", "--sim-hybrid", "4", "--sim-hybrid-kernel", "k", "--sim-config", os.devnull, "--", "true")
         self.assertEqual(p.returncode, 1)
         self.assertIn("hybrid dispatch would be wrong", p.stdout)
 

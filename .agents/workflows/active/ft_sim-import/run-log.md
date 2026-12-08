@@ -98,3 +98,14 @@
 - **Verification run**: as above
 - **Criteria impact**: AC-10 added and passing
 - **Blocker or risk**: rocjitsu's file sink needs an existing directory (front end creates it); hybrid dispatch is refused for extensive plugins and not driven for the others
+
+### 2026-12-09 01:00
+
+- **Actor**: claude (Omniprobe-side worker), radha5
+- **Planned step**: supervisor turn 8: hybrid dispatch in the simulator mode; session wrap-up
+- **Action taken**: --sim-hybrid K / --sim-hybrid-kernel SYMBOL (forward hybrid, prefix policy, redundant grid, gfx90a target ids), hardware agent launched through a wrapper that restores the caller's ROCR_VISIBLE_DEVICES (the application keeps the simulated device 0); refusal kept for l2-miss/reuse-distance; Omniprobe.simulate(hybrid=, hybrid_kernel=); docs "U2 at scale"
+- **Result**: rocBLAS SGEMM 1024^3 beta=0, K=4, pc-profile, ROCR_VISIBLE_DEVICES=2: hash c5268ef18ff11ea3 == native, Tensile kernel workgroups 512 / observed 4, 500 sites all attributed, 11 s; with ROCR_VISIBLE_DEVICES=7 the hardware half fails (rocjitsu faults the grid, exit 1), which shows the agent honours the caller's value; test_simulator.py 17/17; test_sim_import.sh 42/42 with the GPU hybrid check enabled, 40/40 + 2 SKIP without rocjitsu
+- **Files touched**: omniprobe/api/simulator.py, omniprobe/api/omniprobe.py, omniprobe/omniprobe, tests/test_simulator.py, tests/test_sim_import.sh, docs/rocjitsu-workflows.md
+- **Verification run**: as above
+- **Criteria impact**: AC-10 extended (hybrid)
+- **Blocker or risk**: kernel selection is an exact mangled symbol (rocjitsu's matching); one split kernel per run

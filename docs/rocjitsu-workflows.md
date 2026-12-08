@@ -41,6 +41,7 @@ Nothing touches a GPU, and the application is not instrumented.
 | `--sim-kernel REGEX` | `pc-profile` and `reuse-distance` observe only matching kernels; for the other plugins it filters the report. |
 | `--sim-every N` | Observe every N-th dispatch of each kernel (`pc-profile`, `reuse-distance`). Refused for plugins that cannot. |
 | `--sim-threads N` | Host threads for the simulator (`--cpu-thread-budget`). |
+| `--sim-hybrid K --sim-hybrid-kernel SYMBOL` | Hybrid dispatch: the simulator runs workgroups [0, K) of each dispatch of that kernel, and a real GPU runs the whole grid (see U2 at scale). `pc-profile`, `memory-behavior` and `precision` only. |
 | `--sim-binary FILE`, `--sim-co FILE` | More code-object sources: libraries such as `librocsolver.so`, `.co`/`.hsaco` files. The application itself is always included. |
 | `--compare-with FILE` | Omniprobe MemoryAnalysis JSON of the same program, for `reuse_captured` (U1). |
 | `--sim-by pc\|line`, `--sim-top N`, `--sim-rank-by METRIC` | The text report's rows, length and order. |
@@ -53,7 +54,8 @@ The front end refuses requests the simulator cannot answer, before anything runs
 
 - timing and its synonyms (`timing`, `cycles`, `latency`, `stalls`, `bandwidth`, `throughput`);
 - `occupancy`, LDS bank conflicts, TLB/MALL/instruction cache;
-- `l2-miss` or `reuse-distance` with `--sim-hybrid`.
+- `l2-miss` or `reuse-distance` with `--sim-hybrid` (a sample of workgroups has no neighbours and
+  no capacity pressure).
 
 The list of what not to use the simulator for is at the end of this page.
 
@@ -188,6 +190,45 @@ columns trimmed):
 - The HIP runtime's own blit kernels (`__amd_rocclr_*`) are built by the runtime at run time. No
   file holds them, so they are labelled as such and counted as `runtime_blit_kernel`.
 
+### U2 at scale: hybrid dispatch
+
+Simulating every workgroup of a large GEMM is slow. Hybrid dispatch simulates only the first K
+workgroups of each dispatch of one kernel, while a real GPU runs the grid. The per-instruction
+quantities of `pc-profile`, `memory-behavior` and `precision` describe each workgroup's own
+instructions and addresses, so a sample of workgroups is representative for them. L2 misses and
+reuse distances are not, and are refused.
+
+```bash
+ROCR_VISIBLE_DEVICES=2 omniprobe --simulator rocjitsu --sim-plugins pc-profile \
+    --sim-hybrid 4 --sim-hybrid-kernel Cijk_Ailk_Bljk_SB_MT64x32x32_MI16x16x4x1_SN_..._WGM5 \
+    --sim-co /opt/rocm/lib/rocblas/library/TensileLibrary_Type_SS_Contraction_l_Ailk_Bljk_Cijk_Dijk_CU104_gfx90a.co \
+    -t json -o hyb.json -- ./sgemm_driver s 1024 1024 1024 1 0      # type M N K reps beta
+```
+
+Real result: rocBLAS SGEMM 1024³ with beta 0, rocjitsu `rjop/hybrid-l2`, MI210. It took 11 s in total,
+including the import. The driver's output hash is `c5268ef18ff11ea3`, the same as the native run. The
+report says `workgroups 512, observed 4` for the Tensile kernel, and all 500 of its sites are
+attributed to instructions.
+
+What you must know:
+
+- **A GPU is needed.** The hardware half runs on the GPU that your `ROCR_VISIBLE_DEVICES` selects
+  (its first entry). The application itself still sees only the simulated device: the front end gives
+  the hardware agent your value through a small wrapper. Without `ROCR_VISIBLE_DEVICES`, the agent
+  takes the first GPU HSA lists.
+- **The kernel symbol must be exact.** It is the mangled symbol as in the code object, not a regex;
+  rocjitsu splits one kernel per run. Other kernels are fully simulated (for example rocBLAS's
+  helper kernel, reported with `kernel ?`).
+- **Idempotent kernels only.** The GPU runs the whole grid, including the simulated workgroups (a
+  redundant grid: gfx90a cannot take the filter prologue that would avoid it). So the kernel must
+  give the same output when a workgroup runs twice: GEMMs with beta = 0, not beta ≠ 0. Kernels with
+  global atomics are refused by rocjitsu.
+- **Mode B (inverted hybrid) is not available on ROCm 7.2.3**, and is not driven by this front end.
+- **Local mode only.** The front end never uses `--daemon`.
+- If the hardware half fails (for example a `ROCR_VISIBLE_DEVICES` value naming no GPU), rocjitsu
+  faults the grid, the application gets wrong results, and the command exits 1.
+- `sum` metrics cover the sample; the report shows `sampled 4 of 512 workgroups`.
+
 ## U3: lane utilisation, branch directions and instruction counts per PC
 
 ```json
@@ -320,10 +361,10 @@ These limits come from the research behind this prototype:
   the hardware counter. Exception: assembly kernels, which Omniprobe cannot instrument.
 - **TLB, instruction cache, MALL / memory-side cache.** There is no model, or it is uncalibrated;
   the MI210 config has no memory-side cache.
-- **Hybrid dispatch together with `l2-miss`.** Hybrid simulates a sample of workgroups, which has no
-  neighbours and no capacity pressure. L2 counts need full simulation. Per-PC quantities that depend
-  only on each instruction's own addresses and masks (coalescing, lane use, instruction counts) are
-  safe under hybrid; the importer shows `sampled n of m workgroups` for such runs.
+- **Hybrid dispatch together with `l2-miss` or `reuse-distance`.** Hybrid simulates a sample of
+  workgroups, which has no neighbours and no capacity pressure, so L2 counts need full simulation.
+  Per-PC quantities that depend only on each instruction's own addresses and masks (coalescing, lane
+  use, instruction counts) are safe under hybrid (`--sim-hybrid`, U2 at scale).
 - **Omniprobe-instrumented binaries under the simulator, for cache work.** The instrumentation's
   messaging uses device-wide atomics, and every vector atomic in the simulator flushes the L2. Run
   the uninstrumented program, or the original kernels of an instrumented binary (Omniprobe not

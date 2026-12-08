@@ -988,8 +988,12 @@ def add_simulator_group(parser):
                      help="\tObserve every N-th dispatch of each kernel (pc-profile, reuse-distance)")
     sim.add_argument("--sim-threads", metavar="N", dest="sim_threads", type=positive_int, default=None,
                      help="\tHost threads for the simulator (rocjitsu --cpu-thread-budget)")
-    sim.add_argument("--sim-hybrid", action="store_true", dest="sim_hybrid", default=False,
-                     help="\tHybrid dispatch (refused for l2-miss and reuse-distance; not driven here yet)")
+    sim.add_argument("--sim-hybrid", metavar="K", dest="sim_hybrid", type=positive_int, default=None,
+                     help="\tHybrid dispatch: simulate workgroups [0,K) of each --sim-hybrid-kernel dispatch, run\n"
+                          "\tthe whole grid on the GPU that ROCR_VISIBLE_DEVICES selects (needs a GPU; the kernel\n"
+                          "\tmust be idempotent, e.g. GEMM with beta=0). pc-profile, memory-behavior, precision only.")
+    sim.add_argument("--sim-hybrid-kernel", metavar="SYMBOL", dest="sim_hybrid_kernel", default=None,
+                     help="\tThe kernel to split: its symbol exactly as in the code object (not a regex)")
     sim.add_argument("--sim-binary", metavar="FILE", dest="sim_binaries", action="append", default=[],
                      help="\tMore code-object sources besides the application (libraries), repeatable")
     sim.add_argument("--sim-co", metavar="FILE", dest="sim_code_objects", action="append", default=[],
@@ -1017,12 +1021,14 @@ def run_simulator(parms):
     plugins = [p.strip() for p in parms.sim_plugins.split(",") if p.strip()]
     outdir = os.path.abspath(parms.sim_output_dir or time.strftime("omniprobe-sim-%Y%m%d-%H%M%S"))
     try:
-        sim.check_request(plugins, every=parms.sim_every, hybrid=parms.sim_hybrid)   # refusals first
+        sim.check_request(plugins, every=parms.sim_every, hybrid=parms.sim_hybrid,
+                          hybrid_kernel=parms.sim_hybrid_kernel)   # refusals first
         rocjitsu = sim.find_rocjitsu(parms.rocjitsu)
         config = sim.find_config(rocjitsu, parms.sim_config)
         importer = sim.find_importer(os.path.abspath(__file__))
         runs, notes = sim.plan(app, plugins, outdir, rocjitsu, config, kernel=parms.sim_kernel,
-                               every=parms.sim_every, threads=parms.sim_threads, hybrid=parms.sim_hybrid)
+                               every=parms.sim_every, threads=parms.sim_threads, hybrid=parms.sim_hybrid,
+                               hybrid_kernel=parms.sim_hybrid_kernel)
     except sim.SimulatorError as e:
         fatal("simulator", str(e))
     print(f"omniprobe: simulator {rocjitsu}\nomniprobe: config {config}\nomniprobe: output in {outdir}")
