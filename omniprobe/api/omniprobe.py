@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Callable, Optional, Sequence, TypeVar
 
 from . import dispatch_spec
+from . import simulator
 from .results import (
     AddressRecord,
     AddressTrace,
@@ -32,6 +33,8 @@ from .results import (
     SimLine,
     SimMetric,
     SimSite,
+    SimulationResult,
+    SimulationRun,
 )
 
 T = TypeVar("T")
@@ -381,6 +384,76 @@ class Omniprobe:
             return self._parse_sim_import(out.read_text())
         finally:
             out.unlink(missing_ok=True)
+
+    def simulate(
+        self,
+        command: str,
+        plugins: Sequence[str] = ("l2-miss",),
+        kernel_filter: Optional[str] = None,
+        every: Optional[int] = None,
+        threads: Optional[int] = None,
+        binaries: Sequence[str] = (),
+        code_objects: Sequence[str] = (),
+        compare_with: Optional[str] = None,
+        rocjitsu: Optional[str] = None,
+        sim_config: Optional[str] = None,
+        output_dir: Optional[str] = None,
+    ) -> SimulationResult:
+        """Run *command* under the rocjitsu GPU simulator and import each plugin's results.
+
+        The Python form of ``omniprobe --simulator rocjitsu``: no GPU and no
+        instrumentation. The application runs once per plugin, with
+        ``ROCR_VISIBLE_DEVICES`` set to the simulated device. See
+        docs/rocjitsu-workflows.md.
+
+        Parameters
+        ----------
+        command : str
+            The application command line (split by whitespace).
+        plugins : sequence of str
+            ``l2-miss``, ``pc-profile``, ``memory-behavior``, ``precision``,
+            ``reuse-distance``.
+        kernel_filter, every : optional
+            Observe only matching kernels / every N-th dispatch. Both apply where
+            the plugin supports them; ``kernel_filter`` also filters the report.
+        threads : int or None
+            Host threads for the simulator (``--cpu-thread-budget``).
+        binaries, code_objects : sequences of str
+            Code-object sources in addition to the application itself.
+        compare_with : str or None
+            Omniprobe MemoryAnalysis JSON of the same program; adds
+            ``reuse_captured`` per line to the l2-miss report.
+        rocjitsu, sim_config : str or None
+            The simulator launcher and base config (default: located as the CLI does).
+        output_dir : str or None
+            Where configs, plugin output and logs go (default: a new temporary directory).
+
+        Raises
+        ------
+        simulator.SimulatorError
+            For refused or invalid requests (for example timing, occupancy, or
+            l2-miss under hybrid dispatch), or when rocjitsu is not found.
+        """
+        app = command.split()
+        rj = simulator.find_rocjitsu(rocjitsu)
+        cfg = simulator.find_config(rj, sim_config)
+        outdir = output_dir or tempfile.mkdtemp(prefix="omniprobe_sim_")
+        runs, notes = simulator.plan(app, list(plugins), outdir, rj, cfg, kernel=kernel_filter,
+                                     every=every, threads=threads)
+        result = SimulationResult(simulator=rj, config=cfg, output_dir=os.path.abspath(outdir), notes=notes)
+        for run in runs:
+            simulator.execute(run)
+            entry = SimulationRun(plugin=run.plugin, returncode=run.returncode,
+                                  wall_seconds=run.wall_seconds, results_path=run.results_path,
+                                  log_path=run.log_path, notes=list(run.notes))
+            if os.path.isfile(run.results_path):
+                entry.report = self.import_simulation(
+                    run.results_path,
+                    binaries=simulator.default_binaries(app) + list(binaries),
+                    code_objects=code_objects, kernel_filter=kernel_filter,
+                    omniprobe_json=compare_with if run.plugin == "l2-miss" else None)
+            result.runs.append(entry)
+        return result
 
     def _sim_import_executable(self) -> str:
         """omniprobe-sim-import of the same tree as this omniprobe, else from PATH.

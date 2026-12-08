@@ -209,6 +209,22 @@ c = [c for c in r["code_objects"] if c["referenced"]][0]
 assert c["files"] == [r["kernels"][0]["code_object"]], (c, r["kernels"][0]["code_object"])
 assert not any("byte-identical" in n for n in r["notes"]), r["notes"]' "$WORK/pc_profile.json"
 
+python3 -I - "$FIX/fixture.asm.jsonl" "$WORK/bias0.jsonl" <<'PY'
+import json, sys
+recs = [json.loads(l) for l in open(sys.argv[1])]
+for r in recs:
+    if r["record"] == "dispatch":
+        r["code_load_bias"] = "0x0"   # image at address 0: PCs are ELF addresses (inverted hybrid)
+        for s in r["sites"]:
+            s["pc"] = hex(int(s["pc"], 16) - 0x7f0000000000)
+with open(sys.argv[2], "w") as f:
+    f.writelines(json.dumps(r) + "\n" for r in recs)
+PY
+"$TOOL" "$WORK/bias0.jsonl" --co "$FIX/asm_labels_gfx90a.hsaco" -t json -o "$WORK/bias0.json" 2>/dev/null; rc=$?
+check AC-2 "code_load_bias 0 with a co_hash is a valid identity (image at address 0)" pyassert "
+assert $rc == 0 and r['unattributed'] == {}, r['unattributed']
+assert {x['pc'] for x in r['kernels'][0]['sites']} >= {'0x1400', '0x1414'}" "$WORK/bias0.json"
+
 # Review findings (ft_sim-import): PCs kernelDB's basic blocks do not hold,
 # code objects without DWARF, late records before their dispatch, hostile ELF.
 python3 -I - "$L2" "$WORK/branch.jsonl" <<'PY'
@@ -296,6 +312,29 @@ check AC-9 "comparison columns in the --by line text view" \
     grep -qE 'fixture_app.cpp:10 +4096 .* 67584 +0\.939 ' "$WORK/cmp.txt"
 "$TOOL" "$ENV" --co "$CO" --omniprobe-json "$OPJ" > /dev/null 2> "$WORK/cmp-env.err"; rc=$?
 check AC-9 "comparison needs a misses metric" bash -c "[ $rc -eq 1 ] && grep -q 'has no misses metric' '$WORK/cmp-env.err'"
+
+# omniprobe --simulator rocjitsu (ft_sim-import AC-10): refusals and config generation without a
+# simulator; then, when ROCJITSU (the launcher) or ROCJITSU_ROOT (a build) is set, one real run.
+check AC-10 "simulator front end: config, command, refusals (no simulator needed)" \
+    env BUILD_DIR="$BUILD_DIR" python3 -I "${SCRIPT_DIR}/test_simulator.py"
+if [ -n "${ROCJITSU:-}${ROCJITSU_ROOT:-}" ] && "${ROCM_PATH:-/opt/rocm}/bin/hipcc" -O2 -g --offload-arch=gfx90a \
+        "$FIX/fixture_app.cpp" -o "$WORK/fixture_app" > "$WORK/hipcc.log" 2>&1; then
+    (cd "$WORK" && ROCR_VISIBLE_DEVICES=2,3 "${OMNIPROBE_ROOT}/bin/omniprobe" --simulator rocjitsu \
+        --sim-plugins l2-miss,pc-profile --sim-output-dir "$WORK/sim" -t json -o "$WORK/sim.json" \
+        -- ./fixture_app > "$WORK/sim.log" 2>&1); rc=$?
+    check AC-10 "end to end: omniprobe --simulator rocjitsu, l2-miss and pc-profile on fixture_app" pyassert "
+assert $rc == 0, open('$WORK/sim.log').read()[-2000:]
+runs = {x['plugin']: x for x in r['runs']}
+assert set(runs) == {'l2-miss', 'pc-profile'} and all(x['returncode'] == 0 for x in r['runs'])
+k = {k['kernel'].split('(')[0]: k for k in runs['l2-miss']['report']['kernels']}
+l10 = [l for l in k['strided_copy']['lines'] if l['line'] == 10][0]
+assert l10['metrics']['misses'] == 4096, l10
+p = {k['kernel'].split('(')[0]: k for k in runs['pc-profile']['report']['kernels']}
+assert p['strided_copy']['totals']['branch_not_taken'] == 1024, p['strided_copy']['totals']
+assert runs['pc-profile']['report']['unattributed'].keys() <= {'runtime_blit_kernel', 'no_code_identity'}" "$WORK/sim.json"
+else
+    echo "SKIP [AC-10] end-to-end simulator run: set ROCJITSU or ROCJITSU_ROOT (and have hipcc)"
+fi
 
 if command -v strace > /dev/null 2>&1; then
     strace -f -qq -e trace=openat,open -o "$WORK/strace.txt" "$TOOL" "$L2" --co "$CO" > /dev/null 2>&1

@@ -26,7 +26,10 @@ from .results import (
     SimLine,
     SimMetric,
     SimSite,
+    SimulationResult,
+    SimulationRun,
 )
+from .simulator import SimulatorError
 
 __all__ = [
     "Omniprobe",
@@ -55,4 +58,7 @@ __all__ = [
     "SimLine",
     "SimMetric",
     "SimSite",
+    "SimulationResult",
+    "SimulationRun",
+    "SimulatorError",
 ]

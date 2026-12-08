@@ -30,6 +30,7 @@ import selectors
 import shutil
 import glob
 import subprocess
+import time
 import logging
 from datetime import datetime
 from pathlib import Path
@@ -301,19 +302,22 @@ def get_rocm_path():
             return os.path.normpath(path)
     return None
 
-def _load_dispatch_spec():
-    """omniprobe/api/dispatch_spec.py, from the install/build tree or next to this script."""
+def _load_api_module(name):
+    """omniprobe/api/<name>.py, from the install/build tree or next to this script."""
     import importlib.util
     here = os.path.dirname(os.path.abspath(__file__))
     for d in (os.path.join(os.path.dirname(here), "api"),
               os.path.join(os.path.dirname(os.path.realpath(__file__)), "api")):
-        path = os.path.join(d, "dispatch_spec.py")
+        path = os.path.join(d, f"{name}.py")
         if os.path.isfile(path):
-            spec = importlib.util.spec_from_file_location("omniprobe_dispatch_spec", path)
+            spec = importlib.util.spec_from_file_location(f"omniprobe_{name}", path)
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
             return module
-    raise ImportError("omniprobe: cannot find api/dispatch_spec.py")
+    raise ImportError(f"omniprobe: cannot find api/{name}.py")
+
+def _load_dispatch_spec():
+    return _load_api_module("dispatch_spec")
 
 dispatch_spec = _load_dispatch_spec()
 
@@ -952,6 +956,126 @@ def add_general_group(parser):
     )
     return
 
+def positive_int(text):
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"'{text}' is not a number")
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return value
+
+
+def add_simulator_group(parser):
+    sim = parser.add_argument_group(
+        "Simulator (rocjitsu)",
+        "\tRun the uninstrumented application under the rocjitsu GPU simulator instead of on a GPU, and\n"
+        "\treport its per-instruction results in Omniprobe's terms (docs/rocjitsu-workflows.md).\n"
+        "\tExample: omniprobe --simulator rocjitsu --sim-plugins l2-miss --sim-by line -- ./app args")
+    sim.add_argument("--simulator", choices=["rocjitsu"], dest="simulator", default=None,
+                     help="\tRun under this simulator (no GPU, no instrumentation)")
+    sim.add_argument("--rocjitsu", metavar="PATH", dest="rocjitsu", default=None,
+                     help="\tThe rocjitsu launcher (default: $ROCJITSU, $ROCJITSU_ROOT/tools/rocjitsu/rocjitsu, PATH)")
+    sim.add_argument("--sim-config", metavar="FILE", dest="sim_config", default=None,
+                     help="\tBase simulator config (default: $ROCJITSU_CONFIG, else configs/gfx90a_mi210_kmd.json\n"
+                          "\tof the rocjitsu source tree the build came from)")
+    sim.add_argument("--sim-plugins", metavar="LIST", dest="sim_plugins", default="l2-miss",
+                     help="\tComma-separated: l2-miss, pc-profile, memory-behavior, precision, reuse-distance\n"
+                          "\t(default l2-miss). Several plugins mean one run per plugin.")
+    sim.add_argument("--sim-kernel", metavar="REGEX", dest="sim_kernel", default=None,
+                     help="\tOnly these kernels: observed by pc-profile/reuse-distance, reported for all")
+    sim.add_argument("--sim-every", metavar="N", dest="sim_every", type=positive_int, default=None,
+                     help="\tObserve every N-th dispatch of each kernel (pc-profile, reuse-distance)")
+    sim.add_argument("--sim-threads", metavar="N", dest="sim_threads", type=positive_int, default=None,
+                     help="\tHost threads for the simulator (rocjitsu --cpu-thread-budget)")
+    sim.add_argument("--sim-hybrid", action="store_true", dest="sim_hybrid", default=False,
+                     help="\tHybrid dispatch (refused for l2-miss and reuse-distance; not driven here yet)")
+    sim.add_argument("--sim-binary", metavar="FILE", dest="sim_binaries", action="append", default=[],
+                     help="\tMore code-object sources besides the application (libraries), repeatable")
+    sim.add_argument("--sim-co", metavar="FILE", dest="sim_code_objects", action="append", default=[],
+                     help="\tCode-object files (raw ELF or offload bundle), repeatable")
+    sim.add_argument("--sim-output-dir", metavar="DIR", dest="sim_output_dir", default=None,
+                     help="\tWhere configs, plugin output and reports go (default ./omniprobe-sim-<time>)")
+    sim.add_argument("--compare-with", metavar="FILE", dest="compare_with", default=None,
+                     help="\tOmniprobe MemoryAnalysis -t json output of the same program: adds lines_used\n"
+                          "\tand reuse_captured per source line to the l2-miss report")
+    sim.add_argument("--sim-by", choices=["pc", "line"], dest="sim_by", default="pc",
+                     help="\tText report: one row per instruction (default) or per source line")
+    sim.add_argument("--sim-top", metavar="N", dest="sim_top", type=positive_int, default=20,
+                     help="\tRows per kernel in the text report (default 20)")
+
+
+def run_simulator(parms):
+    """omniprobe --simulator rocjitsu: run the application once per plugin, then import."""
+    sim = _load_api_module("simulator")
+    if parms.instrumented:
+        fatal("simulator", "-i/--instrumented does not apply to --simulator: the simulator runs the "
+                           "uninstrumented application.")
+    app = parms.remaining[1:] if parms.remaining and parms.remaining[0] == "--" else parms.remaining
+    plugins = [p.strip() for p in parms.sim_plugins.split(",") if p.strip()]
+    outdir = os.path.abspath(parms.sim_output_dir or time.strftime("omniprobe-sim-%Y%m%d-%H%M%S"))
+    try:
+        sim.check_request(plugins, every=parms.sim_every, hybrid=parms.sim_hybrid)   # refusals first
+        rocjitsu = sim.find_rocjitsu(parms.rocjitsu)
+        config = sim.find_config(rocjitsu, parms.sim_config)
+        importer = sim.find_importer(os.path.abspath(__file__))
+        runs, notes = sim.plan(app, plugins, outdir, rocjitsu, config, kernel=parms.sim_kernel,
+                               every=parms.sim_every, threads=parms.sim_threads, hybrid=parms.sim_hybrid)
+    except sim.SimulatorError as e:
+        fatal("simulator", str(e))
+    print(f"omniprobe: simulator {rocjitsu}\nomniprobe: config {config}\nomniprobe: output in {outdir}")
+    for n in notes:
+        print(f"omniprobe: note: {n}")
+    binaries = sim.default_binaries(app) + list(parms.sim_binaries)
+    as_json = parms.log_format == "json"
+    combined = {"schema": "omniprobe.simulate.v1", "simulator": rocjitsu, "config": config,
+                "application": app, "runs": []}
+    status = 0
+    for run in runs:
+        print(f"omniprobe: simulating with {run.plugin}: {' '.join(run.argv)}", flush=True)
+        sim.execute(run)
+        print(f"omniprobe: {run.plugin}: exit {run.returncode}, {run.wall_seconds:.1f} s; log {run.log_path}")
+        for n in run.notes:
+            print(f"omniprobe: note: {n}")
+        if run.returncode != 0:
+            print(f"omniprobe: WARNING: the application under the simulator exited with {run.returncode}; "
+                  "the results cover the dispatches that completed. Last lines of the log:")
+            with open(run.log_path, errors="replace") as f:
+                for line in f.readlines()[-10:]:
+                    print("    " + line.rstrip())
+            status = 1
+        if not os.path.isfile(run.results_path):
+            print(f"omniprobe: ERROR: {run.plugin} wrote no results ({run.results_path})")
+            status = 1
+            continue
+        argv = sim.import_argv(importer, run, binaries, parms.sim_code_objects, parms.sim_kernel,
+                               parms.compare_with)
+        if as_json:
+            report = os.path.join(os.path.dirname(run.results_path.replace("/sinks/", "/")), "report.json")
+            proc = subprocess.run(argv + ["-t", "json", "-o", report], capture_output=True, text=True)
+            entry = {"plugin": run.plugin, "returncode": run.returncode, "wall_seconds": run.wall_seconds,
+                     "results": run.results_path, "report_file": report}
+            if proc.returncode == 0:
+                with open(report) as f:
+                    entry["report"] = json.load(f)
+            else:
+                entry["import_error"] = proc.stderr.strip().splitlines()[-1:] or ["?"]
+            combined["runs"].append(entry)
+        else:
+            proc = subprocess.run(argv + ["--by", parms.sim_by, "--top", str(parms.sim_top)],
+                                  stdout=sys.stdout, stderr=subprocess.PIPE, text=True)
+        if proc.returncode != 0:
+            print(f"omniprobe: ERROR: importing {run.plugin} failed: {proc.stderr.strip()}")
+            status = 1
+    if as_json:
+        out = parms.output_file or (parms.log_location if parms.log_location != "console" else "") \
+            or os.path.join(outdir, "omniprobe-simulate.json")
+        with open(out, "w") as f:
+            json.dump(combined, f, indent=1)
+        print(f"\nJSON results written to: {out}")
+    return status
+
+
 def parse_args():
     parser = StatusArgumentParser(description = "Command-line interface for running intra-kernel analytics on AMD Instinct GPUs",
         prog="omniprobe",
@@ -967,6 +1091,7 @@ def parse_args():
     formatter_class=lambda prog: argparse.RawTextHelpFormatter(prog, max_help_position=40)
 
     add_general_group(parser)
+    add_simulator_group(parser)
     parms = parser.parse_args()
     return parms
 
@@ -1003,6 +1128,8 @@ def main():
     global analytics_config
     load_config_files()
     parms  = parse_args()
+    if parms.simulator:
+        return run_simulator(parms)
     handlers = []
     for h in parms.handlers:
         if not h.endswith(".so"):

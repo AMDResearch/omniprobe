@@ -95,6 +95,8 @@ importer, which reports a violation as an error naming the line number.
 - A producer that cannot tell where code was loaded MUST write `code_load_bias: "0x0"` and
   `co_hash: null`. The importer then reports those sites by absolute PC and counts them as
   unattributed, with the reason given.
+- `code_load_bias: "0x0"` with a `co_hash` is valid: the image was loaded at address 0, so PCs are
+  already ELF virtual addresses (rocjitsu's inverted hybrid execution does this).
 
 `late` has the same shape as `dispatch` and holds events that arrived after the dispatch record
 was written. The importer adds them to the dispatch with the same `dispatch_id`.

@@ -518,3 +518,32 @@ class SimImportResult:
     notes: list[str] = field(default_factory=list)
     context: list[dict] = field(default_factory=list)
     summary: Optional[dict] = None
+
+
+@dataclass
+class SimulationRun:
+    """One run of the application under the simulator, with one plugin."""
+    plugin: str
+    returncode: int
+    wall_seconds: float
+    results_path: str          # the plugin's JSONL
+    log_path: str              # the application's and the simulator's output
+    report: Optional[SimImportResult] = None
+    notes: list[str] = field(default_factory=list)
+
+
+@dataclass
+class SimulationResult:
+    """``Omniprobe.simulate()``: one run per plugin, each with its imported report."""
+    simulator: str
+    config: str
+    output_dir: str
+    runs: list[SimulationRun] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+    def report(self, plugin: str) -> Optional[SimImportResult]:
+        """The imported report of *plugin*'s run, or None."""
+        for r in self.runs:
+            if r.plugin == plugin:
+                return r.report
+        return None

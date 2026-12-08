@@ -21,6 +21,8 @@ CMakeLists.txt
 docs/simulator-results-envelope.md
 docs/sim-import.md
 docs/rocjitsu-workflows.md          # amended 2026-12-08 — supervisor: user-facing walkthrough per use case
+omniprobe/omniprobe                 # amended 2026-12-09 — AC-10: --simulator rocjitsu in the CLI
+tests/test_simulator.py             # amended 2026-12-09 — AC-10
 external/kerneldb
 ```
 
@@ -67,6 +69,11 @@ TMPDIR-honouring temp files (637544f).
 - **AC-9** (added 2026-12-08, supervisor ruling on gate 1): with `--omniprobe-json`, each source line
   carries Omniprobe's `cache_lines_used` and `reuse_captured = 1 - misses/lines_used` (per dispatch),
   checked in `tests/test_sim_import.sh` against real MemoryAnalysis output of the fixture app.
+- **AC-10** (added 2026-12-09, supervisor: one-command integration): `omniprobe --simulator rocjitsu
+  --sim-plugins ... -- app` generates the config from the MI210 kmd config, runs the application once
+  per plugin in local mode with the simulated device selected, imports, and reports; refuses timing,
+  occupancy and l2-miss under hybrid dispatch. GPU-free tests in `tests/test_simulator.py`; an
+  end-to-end run in `tests/test_sim_import.sh` when a rocjitsu build is given (else SKIP).
 
 ## Failure Policy
 
@@ -116,6 +123,7 @@ kerneldb rvanoo/rocjitsu-sim-import (c771f84, 637544f).
 | AC-6, AC-7 | grep (text presence only, WEAK) |
 | AC-8 | `ac_check_write_scope` |
 | AC-9 | `tests/test_sim_import.sh` [AC-9] lines |
+| AC-10 | `tests/test_sim_import.sh` [AC-10] lines (the end-to-end one SKIPs without rocjitsu) |
 
 ## References
 

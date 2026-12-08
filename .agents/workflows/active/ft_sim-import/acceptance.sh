@@ -82,7 +82,7 @@ else
 fi
 
 SUITE_OUT="$(BUILD_DIR="$BUILD" bash "$AC_REPO_ROOT/tests/test_sim_import.sh" 2>&1)"; SUITE_RC=$?
-for ac in AC-2 AC-3 AC-9; do
+for ac in AC-2 AC-3 AC-9 AC-10; do
   if [ $SUITE_RC -eq 0 ] && ! grep -q "^FAIL.*\[$ac\]" <<<"$SUITE_OUT" && grep -q "^PASS.*\[$ac\]" <<<"$SUITE_OUT"; then
     ac_pass "$ac" "tests/test_sim_import.sh checks for $ac pass"
   else

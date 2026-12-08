@@ -31,4 +31,6 @@ MI210 is prepared (artifacts.md); energy needs a longer exclusive-lock window.
 
 ## Scope Amendments
 
+- 2026-12-09: added omniprobe/omniprobe and tests/test_simulator.py (AC-10, simulator mode in the CLI).
+
 - 2026-12-08: added docs/rocjitsu-workflows.md (supervisor request: worked recipes U1-U5).

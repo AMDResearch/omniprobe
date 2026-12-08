@@ -343,7 +343,6 @@ Input readInput(const std::string& path)
                 d.code_target = getStr(rec, "code_target");
                 if (rec.contains("code_load_bias")) d.code_load_bias = parseHex(rec["code_load_bias"], "code_load_bias");
                 d.co_hash = getStr(rec, "co_hash");
-                if (d.code_load_bias == 0) d.co_hash.clear();
                 if (!d.co_hash.empty() && !in.images.count(d.co_hash))
                     in.warnings.push_back("line " + std::to_string(lineno) + ": co_hash " + d.co_hash +
                                           " has no earlier code_object record");

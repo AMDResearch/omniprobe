@@ -90,5 +90,24 @@ class ImportTest(unittest.TestCase):
         self.assertIn("invalid JSON", str(ctx.exception))
 
 
+@unittest.skipUnless(TOOL.is_file() and (os.environ.get("ROCJITSU") or os.environ.get("ROCJITSU_ROOT")),
+                     "needs omniprobe-sim-import and a rocjitsu build (ROCJITSU or ROCJITSU_ROOT)")
+class SimulateTest(unittest.TestCase):
+    def test_simulate_fixture_app(self):
+        import shutil, subprocess, tempfile
+        hipcc = os.path.join(os.environ.get("ROCM_PATH", "/opt/rocm"), "bin", "hipcc")
+        with tempfile.TemporaryDirectory() as tmp:
+            app = os.path.join(tmp, "fixture_app")
+            if subprocess.run([hipcc, "-O2", "-g", "--offload-arch=gfx90a", str(FIX / "fixture_app.cpp"), "-o", app],
+                              capture_output=True).returncode != 0:
+                self.skipTest("hipcc could not build fixture_app")
+            r = make_api().simulate(app, plugins=["pc-profile"], kernel_filter="scale",
+                                    output_dir=os.path.join(tmp, "sim"))
+            self.assertEqual([x.plugin for x in r.runs], ["pc-profile"])
+            rep = r.report("pc-profile")
+            self.assertEqual([k.kernel.split("(")[0] for k in rep.kernels], ["scale"])
+            self.assertEqual(rep.unattributed, {})
+
+
 if __name__ == "__main__":
     unittest.main()
