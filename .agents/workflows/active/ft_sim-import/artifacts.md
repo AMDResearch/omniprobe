@@ -77,4 +77,6 @@ gpuMain4 -32,400 (-9.3%), others unchanged.
 gpuMain2 TCC_EA_RDREQ -27%. Hydro phase (3,136 cycles, tstop-limited): median 0.806 s -> 0.774 s
 (-4.0%, ranges disjoint). Whole-run GPU energy (rocm-smi energy counter, GPU 2, 5.5 s runs dominated
 by host init): 235.7 J -> 234.3 J median, ranges overlap: not resolved. Longer runs (15,000
-cycles): see the run log.
+cycles, tstop raised), only 2 pairs completed before the exclusive lock was starved by another
+worker's back-to-back shared holders: energy 359.8/358.3 J -> 358.0/354.0 J (about -0.5 to -1.2%),
+hydro 3.81/3.86 s -> 3.73/3.71 s (-2.6%). Indicative only (n=2).
