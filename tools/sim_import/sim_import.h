@@ -130,8 +130,8 @@ public:
     // Matches every image once; call after all candidates are added.
     const Match& match(const std::string& co_hash, const std::vector<uint8_t>* image,
                        const std::string& code_target);
-    // nullptr when rel is not the address of an instruction.
-    const InstrInfo* lookup(int candidate, uint64_t rel, const std::string& code_target);
+    // nullptr when rel cannot be attributed; why is then pc_not_an_instruction or no_target.
+    const InstrInfo* lookup(int candidate, uint64_t rel, const std::string& code_target, std::string& why);
     std::string candidatePath(int candidate) const;
     std::vector<std::string> notes;
 

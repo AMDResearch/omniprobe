@@ -61,7 +61,8 @@ for k in r.kernels:
    how misses split between members depends on scheduling, while their sum does not.
 4. **Nothing is dropped.** A site that cannot be attributed stays in its kernel, by address, and
    is counted under `unattributed` with a reason: `no_code_identity`, `image_missing`,
-   `no_matching_code_object`, `ambiguous_code_object` or `pc_not_an_instruction`.
+   `no_matching_code_object`, `ambiguous_code_object`, `no_target` (no `code_target`, no `--target`, and an
+   ELF header the importer does not recognise) or `pc_not_an_instruction`.
 
 kernelDB runs here without an HSA agent (its `kernelDB(target, file)` constructor). Temporary
 files go to `$TMPDIR`.

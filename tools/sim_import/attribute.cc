@@ -64,12 +64,16 @@ void loadSegments(const std::vector<uint8_t>& b, bool exec, std::vector<Segment>
 {
     const auto* eh = reinterpret_cast<const Elf64_Ehdr*>(b.data());
     for (unsigned i = 0; i < eh->e_phnum; ++i) {
+        if (eh->e_phentsize < sizeof(Elf64_Phdr) || eh->e_phoff > b.size() ||
+            i > (b.size() - eh->e_phoff) / eh->e_phentsize)
+            throw std::runtime_error("truncated program header");
         uint64_t off = eh->e_phoff + static_cast<uint64_t>(i) * eh->e_phentsize;
-        if (off + sizeof(Elf64_Phdr) > b.size()) throw std::runtime_error("truncated program header");
+        if (sizeof(Elf64_Phdr) > b.size() - off) throw std::runtime_error("truncated program header");
         Elf64_Phdr ph;
         memcpy(&ph, b.data() + off, sizeof(ph));
         if (ph.p_type != PT_LOAD || ph.p_filesz == 0 || (((ph.p_flags & PF_X) != 0) != exec)) continue;
-        if (ph.p_offset + ph.p_filesz > b.size()) throw std::runtime_error("segment past end of file");
+        if (ph.p_offset > b.size() || ph.p_filesz > b.size() - ph.p_offset)
+            throw std::runtime_error("segment past end of file");
         out.push_back({ph.p_vaddr, std::vector<uint8_t>(b.begin() + ph.p_offset,
                                                           b.begin() + ph.p_offset + ph.p_filesz)});
     }
@@ -138,6 +142,7 @@ struct Attributor::Candidate {
     std::unique_ptr<kernelDB::kernelDB> db;
     std::map<uint64_t, InstrInfo> index;
     bool indexed = false;
+    std::string target;        // the processor the index was disassembled for
 };
 
 Attributor::Attributor()
@@ -206,7 +211,11 @@ void Attributor::extractFor(const std::string& target)
             std::string dst = tmpdir_ + "/co" + std::to_string(candidates_.size()) + "-" + std::to_string(i);
             std::error_code ec;
             std::filesystem::rename(cos[i], dst, ec);
-            if (ec) dst = cos[i];
+            if (ec) {   // another filesystem: copy, then drop kernelDB's file
+                std::filesystem::copy_file(cos[i], dst, ec);
+                std::filesystem::remove(cos[i]);
+                if (ec) throw std::runtime_error("cannot copy " + cos[i] + " to " + dst + ": " + ec.message());
+            }
             addElf(dst, file + "[" + target + " #" + std::to_string(i) + "]");
         }
     }
@@ -227,7 +236,7 @@ const Attributor::Match& Attributor::match(const std::string& co_hash, const std
         const Candidate& c = *candidates_[i];
         bool ok = true;
         for (const auto& s : c.exec) {
-            if (s.vaddr + s.bytes.size() > image->size() ||
+            if (s.vaddr > image->size() || s.bytes.size() > image->size() - s.vaddr ||
                 memcmp(image->data() + s.vaddr, s.bytes.data(), s.bytes.size()) != 0) {
                 ok = false;
                 break;
@@ -238,7 +247,7 @@ const Attributor::Match& Attributor::match(const std::string& co_hash, const std
             m.candidate = static_cast<int>(i);
             for (const auto& s : c.data)
                 for (size_t k = 0; k < s.bytes.size(); ++k)
-                    if (s.vaddr + k >= image->size() || (*image)[s.vaddr + k] != s.bytes[k])
+                    if (s.vaddr >= image->size() || k >= image->size() - s.vaddr || (*image)[s.vaddr + k] != s.bytes[k])
                         ++m.nonexec_bytes_differing;
         }
         m.files.push_back(c.label);
@@ -248,17 +257,21 @@ const Attributor::Match& Attributor::match(const std::string& co_hash, const std
     return matches_[co_hash] = m;
 }
 
-const InstrInfo* Attributor::lookup(int candidate, uint64_t rel, const std::string& code_target)
+const InstrInfo* Attributor::lookup(int candidate, uint64_t rel, const std::string& code_target,
+                                    std::string& why)
 {
+    why = "pc_not_an_instruction";
     if (candidate < 0 || candidate >= static_cast<int>(candidates_.size())) return nullptr;
     Candidate& c = *candidates_[candidate];
     if (!c.indexed) {
-        c.indexed = true;
         std::string target = target_override_.empty() ? code_target : target_override_;
         if (target.empty() || target == "unknown") {
-            notes.push_back(c.label + ": no code_target and no --target; cannot disassemble");
+            // Not marked indexed: a later dispatch of this code object may name its target.
+            why = "no_target";
             return nullptr;
         }
+        c.indexed = true;
+        c.target = target;
         // kernelDB treats a file as a code object by its .hsaco suffix.
         std::string link = tmpdir_ + "/idx" + std::to_string(candidate) + ".hsaco";
         std::filesystem::create_symlink(std::filesystem::absolute(c.path), link);
@@ -267,19 +280,18 @@ const InstrInfo* Attributor::lookup(int candidate, uint64_t rel, const std::stri
         c.db->getKernels(names);
         for (const auto& name : names) {
             auto& k = c.db->getKernel(name);
-            for (const auto& block : k.getBasicBlocks())
-                for (const auto& ins : block->getInstructions()) {
-                    InstrInfo info;
-                    info.kernel = name;
-                    info.isa = ins.inst_;
-                    info.disassembly = stripDisassembly(ins.disassembly_);
-                    if (ins.path_id_ != MISSING_SOURCE_INFO && ins.path_id_ != 0) {
-                        info.source_file = k.getFileName(ins.path_id_);
-                        info.line = ins.line_;
-                        info.column = ins.column_;
-                    }
-                    c.index.emplace(ins.address_, std::move(info));
+            for (const auto& [address, ins] : k.getInstructionIndex()) {
+                InstrInfo info;
+                info.kernel = name;
+                info.isa = ins.inst_;
+                info.disassembly = stripDisassembly(ins.disassembly_);
+                if (ins.path_id_ != MISSING_SOURCE_INFO && ins.path_id_ != 0) {
+                    info.source_file = k.getFileName(ins.path_id_);
+                    info.line = ins.line_;
+                    info.column = ins.column_;
                 }
+                c.index.emplace(address, std::move(info));
+            }
         }
         if (c.index.empty()) notes.push_back(c.label + ": kernelDB found no instructions");
     }

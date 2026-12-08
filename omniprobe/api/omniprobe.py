@@ -375,15 +375,19 @@ class Omniprobe:
             out.unlink(missing_ok=True)
 
     def _sim_import_executable(self) -> str:
-        """omniprobe-sim-import: on PATH, next to omniprobe (install tree), or in the build tree."""
-        exe = shutil.which(SIM_IMPORT_EXE)
-        if exe:
-            return exe
+        """omniprobe-sim-import of the same tree as this omniprobe, else from PATH.
+
+        Install tree: next to the launcher. Build tree: build/bin/omniprobe is a
+        symlink, so the unresolved path's build/tools/sim_import is used.
+        """
         here = Path(self._exe).parent
         for candidate in (here / SIM_IMPORT_EXE,
                           here.parent / "tools" / "sim_import" / SIM_IMPORT_EXE):
             if candidate.is_file():
                 return str(candidate)
+        exe = shutil.which(SIM_IMPORT_EXE)
+        if exe:
+            return exe
         raise FileNotFoundError(
             f"{SIM_IMPORT_EXE} not found on PATH, next to {self._exe}, or in the build tree")
 

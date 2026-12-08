@@ -124,6 +124,72 @@ sed 's/"peak":{"agg":"max","unit":"","desc":"[^"]*"},//' "$ENV" > "$WORK/undecla
 "$TOOL" "$WORK/undeclared.jsonl" > /dev/null 2> "$WORK/undeclared.err"; rc=$?
 check AC-3 "an undeclared metric is an error" bash -c "[ $rc -eq 1 ] && grep -q \"'peak' is not a declared metric\" '$WORK/undeclared.err'"
 
+# Review findings (ft_sim-import): PCs kernelDB's basic blocks do not hold,
+# code objects without DWARF, late records before their dispatch, hostile ELF.
+python3 -I - "$L2" "$WORK/branch.jsonl" <<'PY'
+import json, sys
+recs = [json.loads(l) for l in open(sys.argv[1])]
+for r in recs:
+    if r["record"] == "dispatch" and r["kernel_name"].startswith("strided_copy"):
+        bias = int(r["code_load_bias"], 16)
+        # s_cbranch_execz and s_endpgm of strided_copy in fixture_gfx90a.hsaco
+        r["rows"] += [{"pc": hex(bias + 0x1e2c), "kind": "branch", "hits": 1, "misses": 0, "bypasses": 0,
+                       "evictions": 0, "touched_lines": 0, "missed_lines": 0},
+                      {"pc": hex(bias + 0x1ef8), "kind": "end", "hits": 1, "misses": 0, "bypasses": 0,
+                       "evictions": 0, "touched_lines": 0, "missed_lines": 0}]
+with open(sys.argv[2], "w") as f:
+    for r in recs:
+        f.write(json.dumps(r) + "\n")
+PY
+"$TOOL" "$WORK/branch.jsonl" --co "$CO" -t json -o "$WORK/branch.json" 2>/dev/null
+check AC-2 "branches and operand-less instructions are attributed" pyassert '
+s = {x["pc"]: x for k in r["kernels"] for x in k["sites"]}
+assert s["0x1e2c"]["isa"] == "s_cbranch_execz" and s["0x1e2c"]["line"] > 0, s["0x1e2c"]
+assert s["0x1ef8"]["isa"] == "s_endpgm", s["0x1ef8"]
+assert r["unattributed"] == {}, r["unattributed"]' "$WORK/branch.json"
+
+OBJCOPY="${ROCM_PATH:-/opt/rocm}/llvm/bin/llvm-objcopy"
+if [ -x "$OBJCOPY" ]; then
+    "$OBJCOPY" --strip-debug "$CO" "$WORK/nodebug.hsaco"
+    "$TOOL" "$L2" --co "$WORK/nodebug.hsaco" -t json -o "$WORK/nodebug.json" 2>/dev/null; rc=$?
+    check AC-2 "code object without DWARF: every PC attributed by instruction, no source" pyassert "
+assert $rc == 0
+sites = [x for k in r['kernels'] for x in k['sites']]
+assert sites and all(x['attribution'] == 'ok' and x['isa'] and 'line' not in x for x in sites), sites[:3]
+assert all(k['lines'] == [] for k in r['kernels'])" "$WORK/nodebug.json"
+else
+    echo "SKIP [AC-2] $OBJCOPY not found; no-DWARF check not run"
+fi
+
+python3 -I - "$L2" "$WORK/late.jsonl" <<'PY'
+import copy, json, sys
+out = []
+for line in open(sys.argv[1]):
+    r = json.loads(line)
+    if r["record"] == "dispatch" and r["kernel_name"].startswith("scale"):
+        late = copy.deepcopy(r); late["record"] = "late"; late["kernel_name"] = "from-late"
+        late["rows"] = [max(late["rows"], key=lambda x: x["misses"])]; late["pairs"] = []
+        out.append(late)
+    out.append(r)
+with open(sys.argv[2], "w") as f:
+    for r in out:
+        f.write(json.dumps(r) + "\n")
+PY
+"$TOOL" "$WORK/late.jsonl" --co "$CO" -t json -o "$WORK/late.json" 2>/dev/null; rc=$?
+check AC-2 "a late record before its dispatch is merged into it" pyassert "
+assert $rc == 0
+k = {k['kernel'].split('(')[0]: k for k in r['kernels']}
+assert 'from-late' not in k and k['scale']['totals']['misses'] == 4096, k.keys()" "$WORK/late.json"
+
+python3 -I - "$CO" "$WORK/hostile.hsaco" <<'PY'
+import struct, sys
+b = bytearray(open(sys.argv[1], "rb").read())
+struct.pack_into("<Q", b, 0x20, 0xFFFFFFFFFFFFFFF8)   # e_phoff
+open(sys.argv[2], "wb").write(b)
+PY
+"$TOOL" "$L2" --co "$WORK/hostile.hsaco" > /dev/null 2> "$WORK/hostile.err"; rc=$?
+check AC-2 "hostile program-header offset: clean error, no crash" bash -c "[ $rc -eq 1 ] && grep -q 'truncated program header' '$WORK/hostile.err'"
+
 if command -v strace > /dev/null 2>&1; then
     strace -f -qq -e trace=openat,open -o "$WORK/strace.txt" "$TOOL" "$L2" --co "$CO" > /dev/null 2>&1
     check AC-4 "no /dev/kfd or /dev/dri opened" bash -c "! grep -qE '/dev/(kfd|dri)' '$WORK/strace.txt' && grep -q fixture_gfx90a '$WORK/strace.txt'"

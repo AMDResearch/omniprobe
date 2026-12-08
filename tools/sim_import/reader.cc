@@ -27,8 +27,10 @@ THE SOFTWARE.
 
 #include "sim_import.h"
 
+#include <algorithm>
 #include <fstream>
 #include <functional>
+#include <set>
 #include <stdexcept>
 
 namespace simimport {
@@ -47,11 +49,9 @@ uint64_t parseHex(const json& v, const char* field)
     const std::string& s = v.get_ref<const std::string&>();
     if (s.size() < 3 || s[0] != '0' || (s[1] != 'x' && s[1] != 'X'))
         throw std::runtime_error(std::string(field) + " must start with 0x: " + s);
-    size_t used = 0;
-    uint64_t r = std::stoull(s.substr(2), &used, 16);
-    if (used != s.size() - 2)
-        throw std::runtime_error(std::string(field) + " is not hex: " + s);
-    return r;
+    if (s.size() > 18 || s.find_first_not_of("0123456789abcdefABCDEF", 2) != std::string::npos)
+        throw std::runtime_error(std::string(field) + " is not a 64-bit hex number: " + s);
+    return std::stoull(s.substr(2), nullptr, 16);
 }
 
 std::vector<uint8_t> base64Decode(const std::string& in)
@@ -108,7 +108,7 @@ uint64_t getU64(const json& rec, const char* field, uint64_t dflt = 0)
 {
     auto it = rec.find(field);
     if (it == rec.end() || it->is_null()) return dflt;
-    if (!it->is_number_unsigned() && !it->is_number_integer())
+    if (!it->is_number_unsigned())
         throw std::runtime_error(std::string(field) + " must be an unsigned integer");
     return it->get<uint64_t>();
 }
@@ -178,10 +178,11 @@ std::map<std::string, Reader> makeAdapters()
         if (d.contains("kernel") && !d.contains("kernel_name")) d["kernel_name"] = d["kernel"];
     };
     mb.fixSite = [](json& s) {
-        double n = s.value("shadow_samples", 0.0);
+        // Means become sums only when the sample count is there; without it they are dropped.
         for (const char* m : {"shadow_instructions", "shadow_arithmetic"})
             if (s.contains(m)) {
-                s[std::string(m) + "_sum"] = s[m].get<double>() * n;
+                if (s.contains("shadow_samples"))
+                    s[std::string(m) + "_sum"] = s[m].get<double>() * s["shadow_samples"].get<double>();
                 s.erase(m);
             }
         s.erase("coalescing_ratio");
@@ -219,8 +220,9 @@ const std::map<std::string, std::string> rejected = {
 void combine(Agg agg, Value& into, const Value& v)
 {
     if (into.empty()) { into = v; return; }
-    if (into.size() < v.size()) into.resize(v.size(), agg == Agg::Sum ? 0.0 : v[0]);
-    for (size_t i = 0; i < v.size(); ++i) {
+    size_t common = std::min(into.size(), v.size());
+    for (size_t i = common; i < v.size(); ++i) into.push_back(v[i]);   // longer histogram: take its tail
+    for (size_t i = 0; i < common; ++i) {
         switch (agg) {
         case Agg::Sum: into[i] += v[i]; break;
         case Agg::Max: if (v[i] > into[i]) into[i] = v[i]; break;
@@ -257,6 +259,7 @@ Input readInput(const std::string& path)
     envelope.name = "envelope";
     const Reader* reader = nullptr;
     std::map<uint64_t, size_t> by_id;    // dispatch_id -> index in in.dispatches
+    std::set<uint64_t> late_only;        // ids seen only in late records so far
 
     std::string text;
     size_t lineno = 0;
@@ -367,6 +370,9 @@ Input readInput(const std::string& path)
                                 site.attrs[k] = v.get<std::string>();
                             } else if (v.is_boolean()) {
                                 site.attrs[k] = v.get<bool>() ? "true" : "false";
+                            } else {
+                                throw std::runtime_error("site field '" + k + "' is " + v.type_name() +
+                                                         "; expected a number, an array of numbers or a string");
                             }
                         }
                         d.sites.push_back(std::move(site));
@@ -382,12 +388,15 @@ Input readInput(const std::string& path)
 
                 auto known = by_id.find(d.id);
                 if (known == by_id.end()) {
-                    if (type == "late")
-                        in.warnings.push_back("line " + std::to_string(lineno) + ": late record for dispatch " +
-                                              std::to_string(d.id) + " with no dispatch record");
+                    if (type == "late") late_only.insert(d.id);
                     by_id[d.id] = in.dispatches.size();
                     in.dispatches.push_back(std::move(d));
-                } else if (type == "late") {
+                } else if (type == "late" || late_only.count(d.id)) {
+                    if (type == "dispatch") {
+                        // The dispatch record came after a late one: its header wins, sites add up.
+                        late_only.erase(d.id);
+                        std::swap(in.dispatches[known->second], d);   // d now holds the late sites
+                    }
                     // Sites keep their identity through the report's (pc, kind) aggregation;
                     // appending is enough. Pairs index the late record's own sites.
                     Dispatch& into = in.dispatches[known->second];
@@ -409,6 +418,8 @@ Input readInput(const std::string& path)
         }
     }
     if (in.schema.empty()) throw std::runtime_error(path + ": no records");
+    for (uint64_t id : late_only)
+        in.warnings.push_back("late record(s) for dispatch " + std::to_string(id) + " with no dispatch record");
     if (in.rank_by.empty() && !in.metrics.empty()) in.rank_by = in.metrics.front().name;
     if (in.summary.is_null())
         in.warnings.push_back("no summary record: the run did not reach shutdown, or the file is truncated");

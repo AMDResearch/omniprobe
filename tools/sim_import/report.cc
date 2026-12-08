@@ -166,8 +166,9 @@ json buildReport(const Input& in, Attributor& attr, const Options& opt)
                 a.pc_is = identified ? "elf_vaddr" : "absolute";
                 a.attribution = reason.empty() ? "ok" : reason;
                 if (reason.empty()) {
-                    a.instr = attr.lookup(m->candidate, pc, target);
-                    if (!a.instr) a.attribution = "pc_not_an_instruction";
+                    std::string why;
+                    a.instr = attr.lookup(m->candidate, pc, target, why);
+                    if (!a.instr) a.attribution = why;
                 }
                 a.attrs = s.attrs;
             } else {
@@ -333,6 +334,8 @@ namespace {
 std::string fmtNum(const json& v)
 {
     if (v.is_null()) return "-";
+    if (v.is_string()) return v.get<std::string>();
+    if (!v.is_number() && !v.is_array()) return v.dump();
     if (v.is_array()) return "[" + std::to_string(v.size()) + "]";
     if (v.is_number_integer()) return std::to_string(v.get<int64_t>());
     char buf[32];
@@ -376,7 +379,8 @@ void writeText(const json& r, const Options& opt, std::FILE* out)
     fprintf(out, "input: %s, %zu dispatch record(s)%s\n", in["path"].get<std::string>().c_str(),
             in["dispatch_records"].get<size_t>(), in["summary"].is_null() ? ", no summary record" : "");
     for (const auto& c : in["context"]) {
-        if (c.value("record", "") == "l2")
+        if (c.value("record", "") == "l2" && c.contains("sets") && c.contains("ways") && c.contains("line") &&
+            c.value("size_bytes", json()).is_number_unsigned())
             fprintf(out, "context: L2 '%s' %s sets x %s ways x %s B = %s KiB (simulator-reported)\n",
                     c.value("name", "").c_str(), fmtNum(c["sets"]).c_str(), fmtNum(c["ways"]).c_str(),
                     fmtNum(c["line"]).c_str(), std::to_string(c.value("size_bytes", 0) / 1024).c_str());
