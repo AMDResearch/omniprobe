@@ -106,7 +106,7 @@ kerneldb rvanoo/rocjitsu-sim-import (c771f84, 637544f).
 
 | AC | Check |
 |---|---|
-| AC-1 | file exists in `$OMNIPROBE_BUILD_DIR/tools/sim_import/omniprobe-sim-import` and in install manifest |
+| AC-1 | file exists in `$BUILD_DIR/tools/sim_import/omniprobe-sim-import` and in install manifest |
 | AC-2, AC-3, AC-4 | `tests/test_sim_import.sh` exit status (per-check lines inside) |
 | AC-5 | `python3 -m unittest tests/test_sim_import_api.py` exit status |
 | AC-6, AC-7 | grep (text presence only, WEAK) |

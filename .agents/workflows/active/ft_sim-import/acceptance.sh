@@ -71,17 +71,17 @@ AC_WORKFLOW_ID="ft_sim-import"
 AC_PACKET_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AC_DOSSIER_PATH="$AC_PACKET_DIR/dossier.md"
 
-BUILD="${OMNIPROBE_BUILD_DIR:-$AC_REPO_ROOT/build}"
+BUILD="${BUILD_DIR:-$AC_REPO_ROOT/build}"
 TOOL="$BUILD/tools/sim_import/omniprobe-sim-import"
 
 if [ -x "$TOOL" ] && grep -q 'omniprobe-sim-import' "$AC_REPO_ROOT/tools/sim_import/CMakeLists.txt" 2>/dev/null \
    && grep -q 'install(.*omniprobe/bin' "$AC_REPO_ROOT/tools/sim_import/CMakeLists.txt" 2>/dev/null; then
   ac_pass "AC-1" "tool built at $TOOL and installed to omniprobe/bin"
 else
-  ac_fail "AC-1" "tool missing at $TOOL (set OMNIPROBE_BUILD_DIR) or no install rule"
+  ac_fail "AC-1" "tool missing at $TOOL (set BUILD_DIR) or no install rule"
 fi
 
-SUITE_OUT="$(OMNIPROBE_BUILD_DIR="$BUILD" bash "$AC_REPO_ROOT/tests/test_sim_import.sh" 2>&1)"; SUITE_RC=$?
+SUITE_OUT="$(BUILD_DIR="$BUILD" bash "$AC_REPO_ROOT/tests/test_sim_import.sh" 2>&1)"; SUITE_RC=$?
 for ac in AC-2 AC-3; do
   if [ $SUITE_RC -eq 0 ] && ! grep -q "^FAIL.*\[$ac\]" <<<"$SUITE_OUT" && grep -q "^PASS.*\[$ac\]" <<<"$SUITE_OUT"; then
     ac_pass "$ac" "tests/test_sim_import.sh checks for $ac pass"
@@ -97,8 +97,8 @@ else
   ac_fail "AC-4" "kfd check failed or missing"
 fi
 
-if OMNIPROBE_BUILD_DIR="$BUILD" python3 -I -m unittest "$AC_REPO_ROOT/tests/test_sim_import_api.py" >/dev/null 2>&1 \
-   || (cd "$AC_REPO_ROOT/tests" && OMNIPROBE_BUILD_DIR="$BUILD" python3 -I -m unittest test_sim_import_api >/dev/null 2>&1); then
+if BUILD_DIR="$BUILD" python3 -I -m unittest "$AC_REPO_ROOT/tests/test_sim_import_api.py" >/dev/null 2>&1 \
+   || (cd "$AC_REPO_ROOT/tests" && BUILD_DIR="$BUILD" python3 -I -m unittest test_sim_import_api >/dev/null 2>&1); then
   ac_pass "AC-5" "Python API unittest passes"
 else
   ac_fail "AC-5" "Python API unittest fails"

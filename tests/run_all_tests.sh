@@ -198,6 +198,9 @@ run_suite "Temporary code objects" "${SCRIPT_DIR}/test_temp_code_objects.sh"
 # Needs a GPU.
 run_suite "Structured run status" "${SCRIPT_DIR}/test_run_status.sh"
 
+# omniprobe-sim-import over committed fixtures (ft_sim-import). Needs no GPU.
+run_suite "Simulator results import" "${SCRIPT_DIR}/test_sim_import.sh"
+
 # Summary
 echo ""
 echo "================================================================================"

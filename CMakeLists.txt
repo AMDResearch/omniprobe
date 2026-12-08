@@ -196,6 +196,7 @@ endif()
 # Build libraries
 include(${LIB_DIR}/CMakeLists.txt)
 include(${PLUGIN_DIR}/CMakeLists.txt)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/tools/sim_import)
 #include(${TEST_DIR}/CMakeLists.txt)
 
 # If the library is a release, strip the target library

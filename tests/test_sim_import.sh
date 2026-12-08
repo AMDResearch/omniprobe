@@ -1,0 +1,136 @@
+#!/bin/bash
+################################################################################
+# omniprobe-sim-import: offline import of simulator results (ft_sim-import).
+#
+# Needs no GPU: the inputs are committed fixtures in tests/sim_import/ (a
+# rocjitsu l2-miss run of fixture_app.cpp, its gfx90a code object, and a
+# synthetic envelope-1 file derived from them; regen-fixtures.sh rebuilds them).
+# Numbers asserted below are exact: the fixtures are fixed files.
+#
+# Lines start with PASS/FAIL and carry the dossier's criterion id in brackets,
+# which .agents/workflows/*/ft_sim-import/acceptance.sh greps for.
+################################################################################
+
+set -u
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "${SCRIPT_DIR}/test_common.sh"
+
+FIX="${SCRIPT_DIR}/sim_import"
+TOOL="${SIM_IMPORT:-}"
+for cand in "${OMNIPROBE_ROOT}/tools/sim_import/omniprobe-sim-import" "${OMNIPROBE_ROOT}/bin/omniprobe-sim-import"; do
+    [ -z "$TOOL" ] && [ -x "$cand" ] && TOOL="$cand"
+done
+if [ -z "$TOOL" ]; then
+    echo "SKIP: omniprobe-sim-import not built under ${OMNIPROBE_ROOT} (nlohmann_json missing?)"
+    exit 0
+fi
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/test-sim-import-XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+
+echo "================================================================================"
+echo "Simulator results import"
+echo "================================================================================"
+echo "Tool:     $TOOL"
+echo "Fixtures: $FIX"
+echo "================================================================================"
+
+check() {   # check AC-ID "name" command...
+    local ac="$1" name="$2"; shift 2
+    TESTS_RUN=$((TESTS_RUN + 1))
+    local out
+    if out=$("$@" 2>&1); then
+        TESTS_PASSED=$((TESTS_PASSED + 1))
+        echo "PASS [$ac] $name"
+    else
+        TESTS_FAILED=$((TESTS_FAILED + 1))
+        echo "FAIL [$ac] $name"
+        echo "$out" | sed 's/^/    /' | head -20
+    fi
+}
+
+# Assertions over the JSON report: python3 -c "<asserts>" report.json
+pyassert() { python3 -I -c "import json,sys; r=json.load(open(sys.argv[1])); $1" "$2"; }
+
+L2="$FIX/fixture.l2miss.jsonl"
+ENV="$FIX/fixture.envelope.jsonl"
+CO="$FIX/fixture_gfx90a.hsaco"
+
+"$TOOL" "$L2" --co "$CO" -t json -o "$WORK/l2.json" 2>"$WORK/l2.err"; rc=$?
+check AC-2 "l2-miss fixture imports (exit 0)" test $rc -eq 0
+check AC-2 "JSON schema and matched code object" pyassert '
+assert r["schema"] == "omniprobe.sim_import.v1", r["schema"]
+assert r["input"]["reader"] == "adapter:l2_miss.v1"
+cos = [c for c in r["code_objects"] if c["referenced"]]
+assert len(cos) == 1 and cos[0]["status"] == "matched", cos' "$WORK/l2.json"
+check AC-2 "PC 0x1ecc is strided_copy line 10:18, global_load_dword, 2048 misses" pyassert '
+k = {k["kernel"].split("(")[0]: k for k in r["kernels"]}["strided_copy"]
+s = {(x["pc"], x["kind"]): x for x in k["sites"]}[("0x1ecc", "load")]
+assert s["attribution"] == "ok" and s["pc_is"] == "elf_vaddr", s
+assert s["source_file"].endswith("fixture_app.cpp") and s["line"] == 10 and s["column"] == 18, s
+assert s["isa"] == "global_load_dword" and s["disassembly"] == "global_load_dword v2, v[2:3], off", s
+assert s["metrics"]["misses"] == 2048 and s["metrics"]["hits"] == 63488, s
+assert k["totals"]["misses"] == 4096 and k["dispatches"] == 1, k["totals"]' "$WORK/l2.json"
+check AC-2 "scale: load and store of line 17 form one sharing group" pyassert '
+k = {k["kernel"].split("(")[0]: k for k in r["kernels"]}["scale"]
+assert len(k["groups"]) == 1 and sorted(m["pc"] for m in k["groups"][0]["members"]) == ["0x1f54", "0x1f64"], k["groups"]
+line = [l for l in k["lines"] if l["line"] == 17][0]
+assert line["kinds"] == ["load", "store"] and line["metrics"]["misses"] == 2048, line' "$WORK/l2.json"
+check AC-2 "nothing unattributed; missing summary is reported" pyassert '
+assert r["unattributed"] == {}, r["unattributed"]
+assert any("no summary record" in w for w in r["input"]["warnings"]), r["input"]["warnings"]' "$WORK/l2.json"
+
+"$TOOL" "$L2" --co "$CO" -t json > "$WORK/stdout.json" 2>/dev/null
+check AC-2 "JSON on stdout is clean (kernelDB chatter goes to stderr)" pyassert 'assert r["kernels"]' "$WORK/stdout.json"
+
+"$TOOL" "$L2" --co "$CO" > "$WORK/l2.txt" 2>/dev/null
+check AC-2 "text report shows the attributed instruction" \
+    grep -qE '0x1ecc +load +2048 .*fixture_app.cpp:10:18 +global_load_dword v2, v\[2:3\], off' "$WORK/l2.txt"
+"$TOOL" "$L2" --co "$CO" --by line > "$WORK/l2-line.txt" 2>/dev/null
+check AC-2 "--by line rolls up per source line" grep -qE 'fixture_app.cpp:10 +4096 ' "$WORK/l2-line.txt"
+
+"$TOOL" "$L2" -t json -o "$WORK/noco.json" 2>/dev/null
+check AC-2 "without --co every site is unattributed, none dropped" pyassert '
+u = r["unattributed"]["no_matching_code_object"]
+assert u["sites"] == sum(len(k["sites"]) for k in r["kernels"]) and u["misses"] == 6144, u' "$WORK/noco.json"
+
+printf '{"schema":"rocjitsu.l2_miss.v1","record":"l2"}\nnot json\n' > "$WORK/bad.jsonl"
+"$TOOL" "$WORK/bad.jsonl" > /dev/null 2> "$WORK/bad.err"; rc=$?
+check AC-2 "malformed input: exit 1, error names line 2" bash -c "[ $rc -eq 1 ] && grep -q 'bad.jsonl:2: invalid JSON' '$WORK/bad.err'"
+echo '{"schema":"rocjitsu.instruction_mix.v1","record":"dispatch"}' > "$WORK/mix.jsonl"
+"$TOOL" "$WORK/mix.jsonl" > /dev/null 2> "$WORK/mix.err"; rc=$?
+check AC-2 "instruction_mix.v1 is rejected with the reason" bash -c "[ $rc -eq 1 ] && grep -q 'keyed by mnemonic' '$WORK/mix.err'"
+"$TOOL" > /dev/null 2>&1; rc=$?
+check AC-2 "usage error exits 2" test $rc -eq 2
+
+"$TOOL" "$ENV" --co "$CO" -t json -o "$WORK/env.json" 2>/dev/null; rc=$?
+check AC-3 "envelope-1 fixture of an unknown plugin imports (exit 0)" test $rc -eq 0
+check AC-3 "header-declared aggregation: sum, max, histogram sum" pyassert '
+assert r["input"]["reader"] == "envelope" and r["rank_by"] == "executions"
+k = {k["kernel"].split("(")[0]: k for k in r["kernels"]}["strided_copy"]
+assert k["totals"] == {"executions": 69639, "peak": 5, "hist": [3, 2]}, k["totals"]
+line = [l for l in k["lines"] if l["line"] == 10][0]
+assert line["metrics"] == {"executions": 69632, "peak": 5, "hist": [0, 2]}, line
+s = [x for x in k["sites"] if x["pc"] == "0x1ecc"][0]
+assert s["attrs"] == {"mnemonic": "from-fixture"}, s' "$WORK/env.json"
+check AC-3 "unattributed reasons: pc_not_an_instruction and no_code_identity" pyassert '
+u = r["unattributed"]
+assert u["pc_not_an_instruction"]["sites"] == 1 and u["pc_not_an_instruction"]["executions"] == 7, u
+assert u["no_code_identity"]["sites"] == 1, u
+k = [k for k in r["kernels"] if k["kernel"] == "no_identity_kernel"][0]
+assert k["sites"][0]["pc_is"] == "absolute" and k["workgroups_observed"] == 1 and k["incomplete_dispatches"] == 1, k' "$WORK/env.json"
+sed 's/"peak":{"agg":"max","unit":"","desc":"[^"]*"},//' "$ENV" > "$WORK/undeclared.jsonl"
+"$TOOL" "$WORK/undeclared.jsonl" > /dev/null 2> "$WORK/undeclared.err"; rc=$?
+check AC-3 "an undeclared metric is an error" bash -c "[ $rc -eq 1 ] && grep -q \"'peak' is not a declared metric\" '$WORK/undeclared.err'"
+
+if command -v strace > /dev/null 2>&1; then
+    strace -f -qq -e trace=openat,open -o "$WORK/strace.txt" "$TOOL" "$L2" --co "$CO" > /dev/null 2>&1
+    check AC-4 "no /dev/kfd or /dev/dri opened" bash -c "! grep -qE '/dev/(kfd|dri)' '$WORK/strace.txt' && grep -q fixture_gfx90a '$WORK/strace.txt'"
+else
+    echo "SKIP [AC-4] strace not available; /dev/kfd check not run"
+fi
+
+echo ""
+echo "Tests run: $TESTS_RUN, passed: $TESTS_PASSED, failed: $TESTS_FAILED"
+[ "$TESTS_FAILED" -eq 0 ]
