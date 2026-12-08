@@ -4,7 +4,8 @@
 
 ## Current Status
 
-Packet created; envelope spec written. Importer implementation starting.
+Importer, tests, Python API and docs implemented, reviewed and committed; acceptance passes
+(2 WEAK text-presence checks). Gates 1/2 on Pennant sedovflat done; results in artifacts.md.
 
 ## Last Verified
 
@@ -12,11 +13,14 @@ kerneldb agent-free constructor: GPU-free probe on Pennant, 0 /dev/kfd opens (20
 
 ## Next Exact Step
 
-Implement tools/sim_import (reader/registry, matcher, attribution, output).
+Record gate results; then move the packet to done/ after review, or extend the registry as
+rocjitsu's envelope-1 plugins (pc_profile, reuse_distance, memory_behavior.v2) land.
 
 ## Active Risks / Blockers
 
-None.
+- rocjitsu's l2-miss writes code_target "unknown" (gfx90a); the importer falls back to ELF e_flags.
+- Open low-severity review items: temp dir survives a crash; per-file kernelDB index uses the
+  first target seen.
 
 ## Required Reads Before Resuming
 

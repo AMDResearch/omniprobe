@@ -10,3 +10,36 @@
 - **Verification run**: acceptance.sh (expected to fail: nothing built yet)
 - **Criteria impact**: none yet
 - **Blocker or risk**: none
+
+### 2026-12-08 21:00
+
+- **Actor**: claude (Omniprobe-side worker)
+- **Planned step**: implement the importer, fixtures, tests, Python API, docs
+- **Action taken**: tools/sim_import (reader with schema registry and adapters, code-object matcher, kernelDB PC index, aggregation, text/JSON); fixtures from tests/sim_import/fixture_app.cpp under rocjitsu f3de42881b l2-miss; tests/test_sim_import.sh (18 checks) + test_sim_import_api.py; Omniprobe.import_simulation(); docs/sim-import.md
+- **Result**: success; acceptance 6 PASS, 2 WEAK (text-presence checks), 0 FAIL with BUILD_DIR=scratch build
+- **Files touched**: tools/sim_import/*, tests/sim_import/*, tests/test_sim_import*.{sh,py}, tests/run_all_tests.sh, omniprobe/api/*, CMakeLists.txt, docs/sim-import.md
+- **Verification run**: acceptance.sh; importer on Pennant sedovsmall and sedovflat (cstop 200, 892 dispatches, 3.7 s) reproduces rocjitsu-l2-report.py's rows (e.g. gpuMain4 0x14b010 -> HydroGPU.cc:721)
+- **Criteria impact**: AC-1..AC-5, AC-8 pass; AC-6, AC-7 weak by construction
+- **Blocker or risk**: rocjitsu l2-miss writes code_target "unknown" on gfx90a; the importer falls back to the image's ELF e_flags
+
+### 2026-12-08 21:40
+
+- **Actor**: claude (Omniprobe-side worker) + review subagent
+- **Planned step**: correctness review of the importer and the kerneldb changes
+- **Action taken**: review found 12 issues; fixed the high/medium ones: kernelDB blocks skip branches and operand-less instructions and leave instruction_t uninitialised without DWARF (crash on stripped code objects) -> kerneldb f2568a7 adds an address index of every instruction and default member values; overflow-safe ELF bounds; no_target reason; late-before-dispatch merge; strict parsing; histogram padding; memory_behavior.v1 mean handling (spec amended); Python lookup order; CCOB shell quoting
+- **Result**: success; tests/test_sim_import.sh 22/22; acceptance 6 PASS 2 WEAK; Omniprobe MemoryAnalysis sanity output unchanged
+- **Files touched**: tools/sim_import/*, external/kerneldb (f2568a7), docs/*, omniprobe/api/omniprobe.py, tests/test_sim_import.sh
+- **Verification run**: test suite, acceptance.sh, MI210 sanity run (GPUs 2,3)
+- **Criteria impact**: none changed
+- **Blocker or risk**: not fixed (low): temp dir survives a crash/signal; kernelDB index is built for the first target seen per candidate file
+
+### 2026-12-08 22:15
+
+- **Actor**: claude (Omniprobe-side worker)
+- **Planned step**: gates 1 and 2 on Pennant sedovflat (cstop 200)
+- **Action taken**: rocjitsu l2-miss at budgets default/32/16/4 and Omniprobe MemoryAnalysis on MI210 (GPUs 2,3); imported with omniprobe-sim-import; compared with gates.py
+- **Result**: see artifacts.md (gate 2: same top-5 set at every budget; gate 1: novelty vs excess_cache_lines yes, vs cache_lines_used partial)
+- **Files touched**: artifacts.md, gates.py (this packet)
+- **Verification run**: gates.py outputs
+- **Criteria impact**: none (gates are not acceptance criteria)
+- **Blocker or risk**: none
