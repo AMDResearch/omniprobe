@@ -22,19 +22,43 @@
 
 cmake_minimum_required(VERSION 3.15 FATAL_ERROR)
 
-# The one ROCm to build against: -DROCM_PATH, else $ROCM_PATH, else /opt/rocm. Every ROCm
-# component (compilers, HIP, HSA, comgr, rocprofiler-sdk, LLVM) comes from it, also on a
-# machine where /opt/rocm is a different ROCm. Changing it needs a fresh build directory.
-if(NOT "$ENV{ROCM_PATH}" STREQUAL "")
+# The one ROCm to build against: -DROCM_PATH, else $ROCM_PATH, else the ROCm of the hipcc on
+# PATH (a module-loaded or pip-installed ROCm), else /opt/rocm. Every ROCm component
+# (compilers, HIP, HSA, comgr, rocprofiler-sdk, LLVM) comes from it, also on a machine where
+# /opt/rocm is a different ROCm. Changing it needs a fresh build directory.
+if(DEFINED OMNIPROBE_ROCM_PATH_SOURCE)
+    set(_rocm_path_source "${OMNIPROBE_ROCM_PATH_SOURCE}")
+elseif(DEFINED CACHE{ROCM_PATH})
+    set(_rocm_path_source "-DROCM_PATH")
+elseif(NOT "$ENV{ROCM_PATH}" STREQUAL "")
+    set(_rocm_path_source "the ROCM_PATH environment variable")
     set(_rocm_path_default "$ENV{ROCM_PATH}")
 else()
+    set(_rocm_path_source "the default")
     set(_rocm_path_default "/opt/rocm")
+    string(REPLACE ":" ";" _path_dirs "$ENV{PATH}")
+    foreach(_dir IN LISTS _path_dirs)
+        if(_dir AND EXISTS "${_dir}/hipcc" AND NOT IS_DIRECTORY "${_dir}/hipcc")
+            get_filename_component(_hipcc "${_dir}/hipcc" REALPATH)
+            get_filename_component(_root "${_hipcc}" DIRECTORY)
+            get_filename_component(_root "${_root}" DIRECTORY)
+            if(EXISTS "${_root}/bin/hipcc" AND EXISTS "${_root}/lib/cmake/hip/hip-config.cmake")
+                set(_rocm_path_default "${_root}")
+                set(_rocm_path_source "the ROCm of ${_dir}/hipcc on PATH")
+            else()
+                message(STATUS "${_dir}/hipcc is not in a ROCm installation (${_root}); not using it")
+            endif()
+            break()
+        endif()
+    endforeach()
 endif()
 set(ROCM_PATH "${_rocm_path_default}" CACHE PATH "ROCm installation to build against")
+set(OMNIPROBE_ROCM_PATH_SOURCE "${_rocm_path_source}" CACHE INTERNAL "Where ROCM_PATH came from")
 get_filename_component(ROCM_PATH "${ROCM_PATH}" ABSOLUTE)
+message(STATUS "ROCM_PATH=${ROCM_PATH}, from ${_rocm_path_source}")
 if(NOT EXISTS "${ROCM_PATH}/bin/hipcc")
     message(FATAL_ERROR "ROCM_PATH=${ROCM_PATH} is not a ROCm installation (no bin/hipcc). "
-                        "Set -DROCM_PATH or the ROCM_PATH environment variable.")
+                        "Set -DROCM_PATH, the ROCM_PATH environment variable, or put ROCm's hipcc on PATH.")
 endif()
 if(DEFINED OMNIPROBE_CONFIGURED_ROCM_PATH AND NOT OMNIPROBE_CONFIGURED_ROCM_PATH STREQUAL ROCM_PATH)
     message(FATAL_ERROR "This build directory was configured for ROCM_PATH=${OMNIPROBE_CONFIGURED_ROCM_PATH}, "
