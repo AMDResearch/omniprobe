@@ -72,7 +72,7 @@ cmake --build build -j$(nproc)
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `ROCM_PATH` | `/opt/rocm` | ROCm installation path |
+| `ROCM_PATH` | `$ROCM_PATH`, else `/opt/rocm` | The ROCm to build against. Compilers, headers, libraries and CMake packages all come from it, even where `/opt/rocm` is a different ROCm. Changing it needs a fresh build directory |
 | `CMAKE_HIP_ARCHITECTURES` | all supported | GPU architectures to build for |
 | `CMAKE_INSTALL_PREFIX` | — | Installation destination (required) |
 | `INTERCEPTOR_BUILD_TESTING` | `OFF` | Build test kernels and enable `ctest` |
@@ -163,11 +163,15 @@ export LD_LIBRARY_PATH=$PWD/build:$LD_LIBRARY_PATH
 
 ### CMake can't find ROCm
 
-Set `ROCM_PATH` explicitly if ROCm is not installed at `/opt/rocm`:
+Set `ROCM_PATH` explicitly if ROCm is not installed at `/opt/rocm`, or if `/opt/rocm` is not the
+ROCm you want to build against:
 
 ```bash
 cmake -B build -DROCM_PATH=/opt/rocm-7.2.0 ...
 ```
+
+`-DROCM_PATH` takes precedence over the `ROCM_PATH` environment variable. The configure log
+prints the ROCm in use (`ROCM_PATH: ...`, `ROCM_ROOT_DIR: ...`).
 
 ### Permission error during install
 
