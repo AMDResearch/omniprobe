@@ -106,7 +106,7 @@ If a plugin's LLVM soname looks wrong after a bump, check this first (`ldd` the 
 
 | Variable | Purpose |
 |----------|---------|
-| `ROCM_PATH` | The one ROCm to build against: `-DROCM_PATH`, else env `ROCM_PATH`, else `/opt/rocm` (cache entry since 60b70ec) |
+| `ROCM_PATH` | The one ROCm to build against: `-DROCM_PATH`, else env `ROCM_PATH`, else the ROCm of the hipcc on PATH, else `/opt/rocm` (cache entry since 60b70ec) |
 | `CMAKE_HIP_ARCHITECTURES` | Target GPU architecture (e.g., `gfx90a`) |
 | `TRITON_LLVM` | Triton's LLVM build directory (must be absolute path) |
 | `INTERCEPTOR_BUILD_TESTING` | Enable GoogleTest integration (OFF by default) |
@@ -134,7 +134,7 @@ If a plugin's LLVM soname looks wrong after a bump, check this first (`ldd` the 
 - Submodules (`dh_comms`, `kerneldb`) must be initialized before building.
 - ROCm, HSA runtime, and rocprofiler-sdk are required dependencies.
 - **One ROCm per build (60b70ec, `bf_rocm-path-cmake`).** `ROCM_PATH` is decided once before
-  `project()` (`CMakeLists.txt:25-57`) and names hipcc, the HIP compiler, `CMAKE_PREFIX_PATH`'s
+  `project()` (`CMakeLists.txt:25-82`; `-DROCM_PATH` > env > ROCm of the hipcc on PATH > `/opt/rocm`, since 96e1acc) and names hipcc, the HIP compiler, `CMAKE_PREFIX_PATH`'s
   first entry, the HSA/comgr finds (`env.cmake`, `NO_DEFAULT_PATH`) and `ROCM_ROOT_DIR`. Nothing
   may reintroduce `/opt/rocm` or an unconstrained find: on a machine whose `/opt/rocm` is another
   ROCm that mixes headers and fails under `-Werror`. The submodules are steered, not edited: the
