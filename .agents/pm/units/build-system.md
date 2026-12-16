@@ -106,7 +106,7 @@ If a plugin's LLVM soname looks wrong after a bump, check this first (`ldd` the 
 
 | Variable | Purpose |
 |----------|---------|
-| `ROCM_PATH` | ROCm installation prefix (e.g., `/opt/rocm-7.2.0`) |
+| `ROCM_PATH` | The one ROCm to build against: `-DROCM_PATH`, else env `ROCM_PATH`, else `/opt/rocm` (cache entry since 60b70ec) |
 | `CMAKE_HIP_ARCHITECTURES` | Target GPU architecture (e.g., `gfx90a`) |
 | `TRITON_LLVM` | Triton's LLVM build directory (must be absolute path) |
 | `INTERCEPTOR_BUILD_TESTING` | Enable GoogleTest integration (OFF by default) |
@@ -133,6 +133,15 @@ If a plugin's LLVM soname looks wrong after a bump, check this first (`ldd` the 
   not in install tree until `cmake --install`).
 - Submodules (`dh_comms`, `kerneldb`) must be initialized before building.
 - ROCm, HSA runtime, and rocprofiler-sdk are required dependencies.
+- **One ROCm per build (60b70ec, `bf_rocm-path-cmake`).** `ROCM_PATH` is decided once before
+  `project()` (`CMakeLists.txt:25-57`) and names hipcc, the HIP compiler, `CMAKE_PREFIX_PATH`'s
+  first entry, the HSA/comgr finds (`env.cmake`, `NO_DEFAULT_PATH`) and `ROCM_ROOT_DIR`. Nothing
+  may reintroduce `/opt/rocm` or an unconstrained find: on a machine whose `/opt/rocm` is another
+  ROCm that mixes headers and fails under `-Werror`. The submodules are steered, not edited: the
+  parent exports `ENV{ROCM_PATH}` (kerneldb re-reads it) and sets the `HSA_KMT_LIB` cache entry
+  (their env.cmake copies derive `ROCM_ROOT_DIR` from it; libhsakmt.a is never linked and need
+  not exist). Changing `ROCM_PATH` in an existing build directory is a configure error.
+  The check is the packet's `acceptance.sh` (`unshare -rm` layouts, needs two ROCms).
 
 ## Dependencies
 
@@ -144,6 +153,13 @@ If a plugin's LLVM soname looks wrong after a bump, check this first (`ldd` the 
 
 - **Do NOT use `hipcc` for instrumentation plugins.** They must be compiled with the LLVM
   variant's own `clang++` to match the LLVM they will be loaded into.
+- **hipcc reads `ROCM_PATH` from the environment, even when invoked by absolute path.** 7.2.0's
+  hipcc run in a shell whose `ROCM_PATH` named TheRock core-10.2 linked with a DT_RPATH listing
+  core-10.2 directories (2026-12-16). DT_RPATH beats `LD_LIBRARY_PATH`, so suites 4-5 silently
+  loaded the uninstrumented rocBLAS. Build test drivers with `ROCM_PATH` set to the target ROCm.
+- **A module env's `LD_LIBRARY_PATH` beats Omniprobe's RUNPATH.** With `/opt/rocm/core-10.2/lib`
+  on it, a 7.2.0 build ran on core-10.2's HIP/HSA and most suites failed. Strip other ROCms
+  from `LD_LIBRARY_PATH` before running suites.
 - **GoogleTest is disabled by default** (`INTERCEPTOR_BUILD_TESTING=OFF`). Do not enable
   without handler refactoring for dependency injection.
 
@@ -307,3 +323,4 @@ None.
 2026-10-27 (pin now v3.8.0; LLVM pin verification; two-stage image + cache checkpoint; fork-PR CI measured; branch protection; soname collision)
 2026-11-08 (build-tree bitcode via copy_bitcode; leak-scan baseline and push gate; from session commits, not re-measured here; CI and Triton-pin sections untouched, still resting on 2026-10-27)
 2026-11-08 (second session: Triton pin v3.9.0 section, triton_install.sh needs, llvm-config stale-cache fix; verified against ecb9a4c/8f49b37/5eba213/664c417/f48753c and the rf_triton-v3.9-bump artifacts, not re-built here; v3.8.0 history, CI and leak-scan sections not re-read)
+2026-12-16 (ROCM_PATH single-ROCm invariant and two env pitfalls, measured in bf_rocm-path-cmake; other sections not re-read)

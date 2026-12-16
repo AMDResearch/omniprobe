@@ -28,3 +28,27 @@
 - IntelliKit #217's hook flags (`-DHSA_RUNTIME_INC/-DHSA_RUNTIME_LIB/-DHSA_KMT_LIB` pinned to
   ROCM_PATH, plus env and `-DROCM_PATH`) on the fixed tree, split layout: builds, 0 foreign
   references. So the hook works unchanged at a new pin; its pins become redundant.
+- AC-7, node's own layout, `build/` configured with `ROCM_PATH=/opt/rocm-7.2.0` (env and PATH
+  overridden per command; the shell's module env names TheRock core-10.2), Triton 3.9.0 plugins,
+  tests on: `run_all_tests.sh` minus suite 20 (scratch copy of the runner): 29 run, 27 passed,
+  2 failed (4, 5), then 3-5 re-run 5/5 each; `run_module_load_tests.sh` exit 0.
+  The two failures were mine: I rebuilt the gitignored rocBLAS/hipBLASLt drivers in a shell
+  whose `ROCM_PATH` was core-10.2, and hipcc (7.2.0's) then linked with a DT_RPATH listing
+  core-10.2 directories. DT_RPATH beats `LD_LIBRARY_PATH`, so the uninstrumented
+  `/opt/rocm-7.2.0/lib/librocblas.so.5` was loaded ("No instrumented alternative found").
+  Rebuilt in a 7.2.0 environment: RUNPATH `/opt/rocm-7.2.0/lib`, suites 3-5 pass.
+  A first suite attempt was stopped early for the same kind of reason: the module env's
+  `LD_LIBRARY_PATH` holds `/opt/rocm/core-10.2/lib`, which beats RUNPATH, so test processes
+  loaded core-10.2's HIP and HSA; the suite env now strips `/opt/rocm*` from it.
+
+### 2026-12-16 — completion
+
+- **Actor**: opcm worker
+- **Planned step**: Workflow completion
+- **Action taken**: `acceptance.sh` on d121ed0 (with `PYBIN`): 6/6 PASS, `failed: 0`. AC-7
+  verified as above. Workflow marked done.
+- **Result**: success
+- **Files touched**: dossier.md, handoff.md, run-log.md, artifacts.md, active-workflows.md, current-focus.md
+- **Verification**: AC-1..AC-6 by `acceptance.sh` (5 of them FAIL on 7777ec9); AC-7 by the suite.
+- **Criteria impact**: All criteria met
+- **Blocker / Risk**: none

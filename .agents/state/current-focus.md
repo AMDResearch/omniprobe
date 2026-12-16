@@ -1,5 +1,14 @@
 # Current Focus
 
+## ROCM_PATH CMake fix — done 2026-12-16 (opcm, MI210 node, branch `rvanoo/rocm-path-cmake`) — read first
+
+`bf_rocm-path-cmake` is complete (packet in `done/`): the build uses exactly the ROCm named by
+`ROCM_PATH` (`-DROCM_PATH` > env > `/opt/rocm`), also where `/opt/rocm` is another ROCm; fix
+60b70ec. Root cause of the failure IntelliKit PR #217 worked around in its eval hook. Branch
+(from 7777ec9) awaits the supervisor's review and push; IntelliKit then bumps
+`OMNIPROBE_COMMIT` and can drop the hook's `-DHSA_*` pins. Running suites on a node whose module
+env names TheRock core-10.2: see the two pitfalls in the `build-system` unit.
+
 ## Structured run status — done 2026-12-07 (opdiag, MI210 node, branch `structured-diagnostics`) — read first
 
 `ft_structured-run-status` is complete (packet in `done/`): `OMNIPROBE_STATUS_FILE` JSON-lines

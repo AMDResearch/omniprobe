@@ -4,7 +4,7 @@
 
 - Workflow ID: bf_rocm-path-cmake
 - Workflow Type: bugfix
-- Lifecycle State: active
+- Lifecycle State: done
 - Owner / Current Executor: opcm worker (supervised run, 2026-12-16)
 - Base Commit: 7777ec9 (branch `rvanoo/rocm-path-cmake`)
 
