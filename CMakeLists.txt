@@ -22,7 +22,39 @@
 
 cmake_minimum_required(VERSION 3.15 FATAL_ERROR)
 
-set(CMAKE_PREFIX_PATH "${CMAKE_PREFIX_PATH};/opt/rocm/lib/cmake")
+# The one ROCm to build against: -DROCM_PATH, else $ROCM_PATH, else /opt/rocm. Every ROCm
+# component (compilers, HIP, HSA, comgr, rocprofiler-sdk, LLVM) comes from it, also on a
+# machine where /opt/rocm is a different ROCm. Changing it needs a fresh build directory.
+if(NOT "$ENV{ROCM_PATH}" STREQUAL "")
+    set(_rocm_path_default "$ENV{ROCM_PATH}")
+else()
+    set(_rocm_path_default "/opt/rocm")
+endif()
+set(ROCM_PATH "${_rocm_path_default}" CACHE PATH "ROCm installation to build against")
+get_filename_component(ROCM_PATH "${ROCM_PATH}" ABSOLUTE)
+if(NOT EXISTS "${ROCM_PATH}/bin/hipcc")
+    message(FATAL_ERROR "ROCM_PATH=${ROCM_PATH} is not a ROCm installation (no bin/hipcc). "
+                        "Set -DROCM_PATH or the ROCM_PATH environment variable.")
+endif()
+if(DEFINED OMNIPROBE_CONFIGURED_ROCM_PATH AND NOT OMNIPROBE_CONFIGURED_ROCM_PATH STREQUAL ROCM_PATH)
+    message(FATAL_ERROR "This build directory was configured for ROCM_PATH=${OMNIPROBE_CONFIGURED_ROCM_PATH}, "
+                        "not ${ROCM_PATH}. Use a fresh build directory to change ROCm.")
+endif()
+set(OMNIPROBE_CONFIGURED_ROCM_PATH "${ROCM_PATH}" CACHE INTERNAL "ROCM_PATH of the first configure")
+if(NOT "$ENV{ROCM_PATH}" STREQUAL "")
+    get_filename_component(_rocm_path_env "$ENV{ROCM_PATH}" ABSOLUTE)
+    if(NOT _rocm_path_env STREQUAL ROCM_PATH)
+        message(WARNING "Building against ROCM_PATH=${ROCM_PATH}, not $ROCM_PATH=$ENV{ROCM_PATH} "
+                        "from the environment.")
+    endif()
+endif()
+# For the configure steps that read the environment: the submodules' CMake, hipconfig, and
+# the HIP compiler's own ROCm detection.
+set(ENV{ROCM_PATH} "${ROCM_PATH}")
+list(PREPEND CMAKE_PREFIX_PATH "${ROCM_PATH}")
+if(NOT CMAKE_HIP_COMPILER AND "$ENV{HIPCXX}" STREQUAL "")
+    set(CMAKE_HIP_COMPILER "${ROCM_PATH}/llvm/bin/clang++")
+endif()
 
 # Install prefix
 set(CMAKE_INSTALL_PREFIX "/" CACHE PATH "Install path prefix default")
@@ -42,24 +74,15 @@ include(utils)
 
 get_version("1.0.0")
 
-if(DEFINED ENV{ROCM_PATH})
-    set(ROCM_PATH $ENV{ROCM_PATH})
-else()
-    # Set a default value if ROCM_PATH is not set
-    set(ROCM_PATH "/opt/rocm")
-endif()
-
 message("ROCM_PATH: ${ROCM_PATH}")
 
 set(clang "${ROCM_PATH}/llvm/bin/clang")
 
 find_program(
     HIPCC_EXECUTABLE
-    #NAMES g++
     NAMES hipcc
-    HINTS ${CMAKE_INSTALL_PREFIX}
-    PATHS ${CMAKE_INSTALL_PREFIX}
-    PATH_SUFFIXES bin)
+    PATHS ${ROCM_PATH}/bin
+    NO_DEFAULT_PATH)
 
 set(CMAKE_CXX_COMPILER
     ${HIPCC_EXECUTABLE}

@@ -25,8 +25,6 @@ if ( WIN32 )
   message ( FATAL_ERROR "Windows build is not supported." )
 endif ()
 
-list(APPEND CMAKE_PREFIX_PATH "/opt/rocm")
-
 ## Compiler Preprocessor definitions.
 add_definitions ( -D__linux__ )
 add_definitions ( -DUNIX_OS )
@@ -133,18 +131,21 @@ elseif ( ${CMAKE_SYSTEM_PROCESSOR} STREQUAL "x86" )
   set ( CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -m32" )
 endif ()
 
-## Find hsa-runtime headers/lib
-find_file ( HSA_RUNTIME_INC "hsa/hsa.h" )
-find_library ( HSA_RUNTIME_LIB "libhsa-runtime${NBIT}.so" )
+## Find hsa-runtime headers/lib, in ROCM_PATH only (set in the top-level CMakeLists.txt)
+find_file ( HSA_RUNTIME_INC "hsa/hsa.h" PATHS "${ROCM_PATH}/include" NO_DEFAULT_PATH )
+find_library ( HSA_RUNTIME_LIB "libhsa-runtime${NBIT}.so" PATHS "${ROCM_PATH}/lib" NO_DEFAULT_PATH )
 get_filename_component ( HSA_RUNTIME_INC_PATH "${HSA_RUNTIME_INC}" DIRECTORY )
 get_filename_component ( HSA_RUNTIME_LIB_PATH "${HSA_RUNTIME_LIB}" DIRECTORY )
 
-#find_library ( HSA_KMT_LIB "libhsakmt.so" )
-find_library ( HSA_KMT_LIB "libhsakmt.a" )
+# libhsakmt.a is never linked; its directory only locates the ROCm root. Searching for it
+# found the root in /opt/rocm even when ROCM_PATH named another ROCm, and failed for a ROCm
+# without the static library. The root is ROCM_PATH. HSA_KMT_LIB stays a cache entry because
+# the submodules' copies of this file derive their ROCM_ROOT_DIR from it.
+set ( HSA_KMT_LIB "${ROCM_PATH}/lib/libhsakmt.a" CACHE FILEPATH "Locates ROCM_ROOT_DIR; not linked" FORCE )
 get_filename_component ( HSA_KMT_LIB_PATH "${HSA_KMT_LIB}" DIRECTORY )
 get_filename_component ( ROCM_ROOT_DIR "${HSA_KMT_LIB_PATH}" DIRECTORY )
 
-find_library ( COMGR_LIB "libamd_comgr.so" )
+find_library ( COMGR_LIB "libamd_comgr.so" PATHS "${ROCM_PATH}/lib" NO_DEFAULT_PATH )
 get_filename_component ( COMGR_LIB_PATH "${COMGR_LIB}" DIRECTORY )
 
 
