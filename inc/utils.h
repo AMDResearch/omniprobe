@@ -68,7 +68,7 @@ THE SOFTWARE.
 #include <hsa_ven_amd_aqlprofile.h>
 #include <hsa_ven_amd_loader.h>
 #include <amd_comgr/amd_comgr.h>
-#include "rocprofiler/rocprofiler.h"
+#include <amd_hsa_kernel_code.h>
 #define AMD_INTERNAL_BUILD
 #include <hsa_api_trace.h>
 #include "plugins/plugin.h"
