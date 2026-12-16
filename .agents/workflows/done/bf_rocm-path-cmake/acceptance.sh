@@ -1,5 +1,5 @@
 #!/bin/bash
-# Acceptance check for bf_rocm-path-cmake (AC-1..AC-6; AC-7 is the ordinary test suite).
+# Acceptance check for bf_rocm-path-cmake (AC-1..AC-6, AC-8; AC-7 is the ordinary test suite).
 #
 # usage: acceptance.sh [SRC]       SRC: Omniprobe source tree (default: this repository)
 # env:   ROCM   the ROCm to build against           (default /opt/rocm-7.2.0)
@@ -29,6 +29,7 @@ layout=$1 rp=$2 pp=$3 rocm=$4 other=$5 tools=$6 tools_lib=$7; shift 7
 case $layout in
     split) mount --bind "$other" /opt/rocm ;;
     classic) mount --bind "$rocm" /opt/rocm ;;
+    empty) mount -t tmpfs none /opt/rocm ;;
 esac
 p=$tools:/usr/bin:/bin; [ "$pp" != - ] && p=$pp:$p
 envs=(HOME="$HOME" USER="$USER" TERM=dumb ROCR_VISIBLE_DEVICES=0 PATH="$p" LD_LIBRARY_PATH="$tools_lib")
@@ -93,6 +94,23 @@ else
     r=$(refs ac4 "$ROCM|$OTHER|/opt/rocm/core")
     [ -z "$r" ] && verdict AC-4 0 "built, all ROCm references under /opt/rocm" || verdict AC-4 1 "references: $r"
 fi
+
+# AC-8: no ROCM_PATH, no -DROCM_PATH, only $ROCM/bin on PATH (a module-loaded or pip ROCm),
+# with /opt/rocm another ROCm (split) or empty: the ROCm of the hipcc on PATH is used.
+for layout in split empty; do
+    build ac8-$layout $layout - "$ROCM/bin"
+    if ! [ -x "$WORK/ac8-$layout/install/omniprobe/bin/omniprobe" ]; then
+        verdict "AC-8 ($layout)" 1 "build failed: $(command grep -m1 -E 'error:|CMake Error' "$WORK/ac8-$layout/log.txt")"
+        continue
+    fi
+    r=$(refs ac8-$layout "$FOREIGN")
+    chosen=$(command grep -m1 -E "ROCM_PATH=.*, from " "$WORK/ac8-$layout/log.txt")
+    if [ -z "$r" ] && echo "$chosen" | command grep -q "ROCM_PATH=$ROCM, from the ROCm of $ROCM/bin/hipcc on PATH"; then
+        verdict "AC-8 ($layout)" 0 "built, no foreign reference; log: ${chosen#-- }"
+    else
+        verdict "AC-8 ($layout)" 1 "refs: ${r:-none}; log: ${chosen:-no ROCM_PATH line}"
+    fi
+done
 
 # AC-5: reconfiguring AC-1's build directory for another ROCm is refused
 if [ -d "$WORK/ac1/build" ]; then

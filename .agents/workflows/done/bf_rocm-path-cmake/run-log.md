@@ -52,3 +52,39 @@
 - **Verification**: AC-1..AC-6 by `acceptance.sh` (5 of them FAIL on 7777ec9); AC-7 by the suite.
 - **Criteria impact**: All criteria met
 - **Blocker / Risk**: none
+
+### 2026-12-16 — addendum (supervisor review)
+
+- 96e1acc: hipcc-on-PATH fallback. `acceptance.sh` gains AC-8 (split and empty layouts; the
+  `empty` layout mounts a tmpfs over `/opt/rocm`). Working tree: AC-1..AC-6, AC-8 all PASS.
+  60b70ec snapshot: AC-8 split FAIL (48 `/opt/rocm/bin`, 49 `/opt/rocm/include`, 76
+  `/opt/rocm/lib`, 17 `/opt/rocm/llvm` references; no source line), AC-8 empty FAIL
+  (`CMakeLists.txt:36` FATAL_ERROR); the rest PASS. 7777ec9 snapshot: AC-8 split FAIL
+  (`-Werror` in `/opt/rocm/include/hip`), empty FAIL (`env.cmake:167`, HSA not found);
+  configure-only with `-DCMAKE_PREFIX_PATH=/opt/rocm-7.2.0` also fails (`llvm-config` not found
+  at `/opt/rocm/llvm`).
+- Only the selection block changed (plus the FATAL_ERROR text), so the full suite was not re-run.
+- IntelliKit, scratch clone in /tmp (origin/main 69fb9cd, PR #217 head 902ada1 fetched into the
+  scratch clone only). The hook's `_build_omniprobe` was run unchanged by a driver that only
+  overrides `OMNIPROBE_COMMIT` to 96e1acc; cache pre-seeded with a clone of this branch.
+  Builds (`unshare -rm`, `env -i`): origin/main hook split OK (33 s), PR #217 hook split OK
+  (34 s), origin/main hook classic OK (34 s). Log: `ROCM_PATH=<rocm>, from -DROCM_PATH`.
+- Foreign-ROCm counts (split: `/opt/rocm/` or 7.1.0; classic: any versioned ROCm or core-10.2),
+  identical for both hooks in split: compile_commands 0 (101 own), 11 link.txt 0 (26 own),
+  flags.make 0 (35 own), CMakeCache 0 (20 own), RUNPATH of 8 ELF files 0 (8 own). Classic: all
+  0 foreign.
+- `pytest omniprobe/tests/integration` (origin/main): split 65 passed, 1 skipped; classic 65
+  passed, 1 skipped (skip: `test_unset_rocm_path_still_reports` needs `/opt/rocm` without
+  llvm-objdump); empty `/opt/rocm` 66 passed. ik217 measured 64 passed, 1 failed for PR #217
+  alone in split (`test_check`: Omniprobe's ROCm `/opt/rocm` != hipcc's).
+- SYSTEM includes (question 3), measured: `${ROCM_PATH}/include` is in hipcc's
+  `CMAKE_CXX_IMPLICIT_INCLUDE_DIRECTORIES`, so CMake drops the explicit
+  `-I${ROCM_ROOT_DIR}/include` once ROCM_ROOT_DIR == ROCM_PATH; the headers are then reached
+  through clang's own `-idirafter <rocm>/include`, which is a system directory (test: a header
+  with an unused parameter under `-Wall -Wextra -Werror` passes via `-idirafter` and `-isystem`,
+  fails via `-I`). Remaining non-system ROCm dirs in `-Werror` targets: `-I<rocm>/include/hsa`
+  (kerneldb, which includes `<hsa.h>` through `kernelDB.h`; dh_comms; stresstest; heatmap),
+  `-I<rocm>/llvm/include` (one kerneldb TU), `-I<rocm>/lib/..`. kerneldb and dh_comms built
+  with 0 warnings against core-10.2's own compiler and headers; kerneldb, dh_comms, stresstest
+  and example_heatmap with 0 ROCm warnings against 7.1.0. Omniprobe's own sources do not build
+  against core-10.2 (`rocprofiler/rocprofiler.h` missing, besides the known LLVM drift).

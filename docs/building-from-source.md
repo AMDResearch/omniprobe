@@ -72,7 +72,7 @@ cmake --build build -j$(nproc)
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `ROCM_PATH` | `$ROCM_PATH`, else `/opt/rocm` | The ROCm to build against. Compilers, headers, libraries and CMake packages all come from it, even where `/opt/rocm` is a different ROCm. Changing it needs a fresh build directory |
+| `ROCM_PATH` | `$ROCM_PATH`, else the ROCm of the `hipcc` on `PATH`, else `/opt/rocm` | The ROCm to build against. Compilers, headers, libraries and CMake packages all come from it, even where `/opt/rocm` is a different ROCm. Changing it needs a fresh build directory |
 | `CMAKE_HIP_ARCHITECTURES` | all supported | GPU architectures to build for |
 | `CMAKE_INSTALL_PREFIX` | — | Installation destination (required) |
 | `INTERCEPTOR_BUILD_TESTING` | `OFF` | Build test kernels and enable `ctest` |
@@ -170,8 +170,10 @@ ROCm you want to build against:
 cmake -B build -DROCM_PATH=/opt/rocm-7.2.0 ...
 ```
 
-`-DROCM_PATH` takes precedence over the `ROCM_PATH` environment variable. The configure log
-prints the ROCm in use (`ROCM_PATH: ...`, `ROCM_ROOT_DIR: ...`).
+`-DROCM_PATH` takes precedence over the `ROCM_PATH` environment variable; with neither set,
+the build uses the ROCm that the first `hipcc` on `PATH` belongs to (a module-loaded or
+pip-installed ROCm), and only then `/opt/rocm`. The configure log prints the ROCm in use and
+where it came from (`ROCM_PATH=... , from ...`).
 
 ### Permission error during install
 

@@ -13,6 +13,11 @@ cmake_modules/env.cmake), docs + packet 9f83980.
 - Active Risks / Blockers: none. An existing build directory keeps its cached find results
   when upgraded across this commit; configure fresh.
 
+## Addendum 2026-12-16
+
+Supervisor review: hipcc-on-PATH fallback 96e1acc, AC-8, IntelliKit hook and integration
+evidence (run-log). Done; acceptance.sh 0 failures on the working tree.
+
 ## Scope Amendments
 
 None.

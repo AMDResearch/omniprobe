@@ -92,3 +92,25 @@ any installed ELF file.
   from the parent instead).
 - `tests/library_filter_chain` (standalone project configured by its own test script).
 - Building against TheRock core-10.2 (fails on LLVM API drift in the pass plugins, separate).
+
+## Addendum 2026-12-16 — supervisor review of 60b70ec
+
+Reopened in place (packet stays in `done/`; all criteria below are met). Requested by the
+supervising agent after reading 60b70ec.
+
+Change (96e1acc, `CMakeLists.txt` ROCm-selection block only): with neither `-DROCM_PATH` nor
+`$ROCM_PATH`, use the ROCm of the first `hipcc` on `PATH` (symlinks resolved; accepted only if
+`<root>/bin/hipcc` and `<root>/lib/cmake/hip/hip-config.cmake` exist), then `/opt/rocm`. The
+configure log prints `ROCM_PATH=<root>, from <source>`. Mirrors IntelliKit's `_rocm_path()`.
+
+- **AC-8** (no `ROCM_PATH`, no `-DROCM_PATH`, `$ROCM/bin` on PATH; `/opt/rocm` = `OTHER`
+  ("split") or an empty tmpfs ("empty")): builds with no foreign reference and the log names
+  the hipcc on PATH as the source. *60b70ec: split builds entirely against `/opt/rocm`
+  (7.1.0), empty fails (FATAL_ERROR, no `/opt/rocm/bin/hipcc`). 7777ec9: split fails under
+  `-Werror`, empty fails (HSA not found; with `-DCMAKE_PREFIX_PATH=$ROCM` it still fails, on
+  `llvm-config` under `/opt/rocm/llvm`), so this case was never supported, not a regression of
+  60b70ec.*
+- **Evidence D-1** (IntelliKit integration, not a gating criterion): IntelliKit origin/main
+  69fb9cd `pytest omniprobe/tests/integration` against Omniprobe 96e1acc built by the hook.
+- **Evidence D-2**: the eval hook of origin/main and of PR #217 (902ada1), pin overridden to
+  96e1acc, each builds in the split layout.
