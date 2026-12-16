@@ -445,6 +445,7 @@ the script — open, unmerged, and no fix for upstream; it does not explain #124
 
 ## Recent Decisions
 
+- 2026-12-16 leak-scan (opcm addendum close): scanned 7777ec9..3eab604 (8 commits, 790 lines, 8 messages, 519 tracked files, zero hits). The commit carrying this line is outside that range; re-derive the range at push time.
 - 2026-12-16 leak-scan (opcm close): scanned 7777ec9..cc2e476 (4 commits, 671 lines, 4 messages, 519 tracked files, zero hits). The commit carrying this line is outside that range; re-derive the range at push time.
 - 2026-12-07 leak-scan (opdiag review-fix close): scanned a341f3e..9975ca8 (1 commit, zero hits). The commit carrying this line is outside that range; re-derive the range at push time.
 - 2026-12-07 leak-scan (opdiag close): scanned fb26461..3ead9ff (3 commits, 1333 lines, 514 tracked files, zero hits). The commit carrying this line is outside that range; re-derive the range at push time.
