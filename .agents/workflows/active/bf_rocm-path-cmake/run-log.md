@@ -17,3 +17,14 @@
   installed RUNPATHs). Classic: resolved locations identical to the unfixed build except
   `CMAKE_HIP_COMPILER` spelled `/opt/rocm/llvm/bin/clang++` (symlink to `lib/llvm`) and
   `ROCM_PATH` now a cache entry.
+- `acceptance.sh` (packet): fixed tree (9f83980's parent 60b70ec) 6/6 PASS, with `PYBIN` set
+  for AC-6: `omniprobe -i -a MemoryAnalysis` exit 0, L2 cache-line report present,
+  `libamd_comgr`, `libamdhip64`, `libhsa-runtime64`, `librocprofiler-sdk` all loaded from
+  `/opt/rocm-7.2.0` while `/opt/rocm` was 7.1.0. Unfixed 7777ec9 (scratch copy): AC-1/2/3/5/6
+  FAIL as the dossier predicts, AC-4 PASS (regression guard).
+- Node's own layout (shell `ROCM_PATH` = TheRock core-10.2, `-DROCM_PATH=/opt/rocm-7.2.0`):
+  configure warns naming both paths; 0 core-10.2 references in cache, compile_commands, HIP
+  compiler file.
+- IntelliKit #217's hook flags (`-DHSA_RUNTIME_INC/-DHSA_RUNTIME_LIB/-DHSA_KMT_LIB` pinned to
+  ROCM_PATH, plus env and `-DROCM_PATH`) on the fixed tree, split layout: builds, 0 foreign
+  references. So the hook works unchanged at a new pin; its pins become redundant.

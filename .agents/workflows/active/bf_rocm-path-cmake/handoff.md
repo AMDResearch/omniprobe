@@ -2,8 +2,8 @@
 
 ## Current Status
 
-2026-12-16: fix committed (60b70ec). Scenarios AC-1..AC-4 verified by hand with the scratch
-harness (see run-log). Next: acceptance.sh, GPU AC-6, docs, full suite AC-7.
+2026-12-16: fix 60b70ec; packet + docs 9f83980. acceptance.sh 6/6 on the fix, 5 FAIL on 7777ec9.
+AC-7 (full suite minus 20, module-load) running.
 
 ## Scope Amendments
 
