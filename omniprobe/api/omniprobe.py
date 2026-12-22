@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -344,7 +345,7 @@ class Omniprobe:
             if kernel_filter is not None:
                 args.extend(["-k", kernel_filter])
             args.append("--")
-            args.extend(command.split())
+            args.extend(shlex.split(command))
 
             result = subprocess.run(
                 args,
