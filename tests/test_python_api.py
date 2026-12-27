@@ -211,6 +211,19 @@ class TestOmniprobeRunErrors(unittest.TestCase):
         self.assertIn("segfault", str(ctx.exception))
 
 
+class TestCommandSplitting(unittest.TestCase):
+    """The command string reaches the omniprobe CLI split like a shell would."""
+
+    @patch("shutil.which", return_value="/usr/bin/omniprobe")
+    def test_quoted_arguments_stay_whole(self, mock_which):
+        op = Omniprobe()
+        with patch("subprocess.run", side_effect=_fake_cli("[]")) as run:
+            op.analyze_memory("'/opt/my apps/bench' --name \"two words\" -n 4")
+        args = run.call_args.args[0]
+        self.assertEqual(args[args.index("--") + 1:],
+                         ["/opt/my apps/bench", "--name", "two words", "-n", "4"])
+
+
 def _fake_cli(payload: str, log: str = ""):
     """subprocess.run stand-in: writes *payload* to the -o file, exits 0."""
     def run(args, **kwargs):
